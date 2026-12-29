@@ -3030,6 +3030,17 @@ void asserting(int expression)
     report_error(NMT_ERROR_INCONSISTENT,"Passing inconsistent arguments from python\n");
 }
 
+// Copies a square matrix stored as pointers to its rows into contiguous memory
+static void copy_matrix(int lmax,double **mat,double *out)
+{
+  int ll;
+  long nls=lmax+1;
+
+#pragma omp parallel for
+  for(ll=0;ll<=lmax;ll++)
+    memcpy(&(out[nls*ll]),mat[ll],nls*sizeof(double));
+}
+
 
 
 void get_xis(int lmax, int lmax_mask,
@@ -3038,7 +3049,7 @@ void get_xis(int lmax, int lmax_mask,
 	     int do_teb, int l_toeplitz, int l_exact,
 	     int dl_band, double *ldout, long nldout)
 {
-  int imask,ipure,ll,nmask=ncl1;
+  int imask,ipure,nmask=ncl1;
   double **pcl_masks=my_malloc(nmask*sizeof(double *));
 
   asserting(nell1==lmax_mask+1);
@@ -3063,11 +3074,7 @@ void get_xis(int lmax, int lmax_mask,
   if(c->has_00) {
     for(imask=0;imask<nmask;imask++) {
       long indmask=nls*nls*imask;
-      for(ll=0;ll<=lmax;ll++) {
-	memcpy(&(ldout[ind_sofar+indmask+nls*ll]),
-	       c->xi_00[imask][ll],
-	       nls*sizeof(double));
-      }
+      copy_matrix(lmax, c->xi_00[imask], &(ldout[ind_sofar+indmask]));
     }
     ind_sofar+=nmask*nls*nls;
   }
@@ -3077,11 +3084,7 @@ void get_xis(int lmax, int lmax_mask,
       long indpure=nls*nls*nmask*ipure;
       for(imask=0;imask<nmask;imask++) {
 	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_0s[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
+	copy_matrix(lmax, c->xi_0s[imask][ipure], &(ldout[ind_sofar+indpure+indmask]));
       }
     }
     ind_sofar+=nmask*c->npure_0s*nls*nls;
@@ -3092,11 +3095,7 @@ void get_xis(int lmax, int lmax_mask,
       long indpure=nls*nls*nmask*ipure;
       for(imask=0;imask<nmask;imask++) {
 	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_pp[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
+	copy_matrix(lmax, c->xi_pp[imask][ipure], &(ldout[ind_sofar+indpure+indmask]));
       }
     }
     ind_sofar+=nmask*c->npure_ss*nls*nls;
@@ -3104,11 +3103,7 @@ void get_xis(int lmax, int lmax_mask,
       long indpure=nls*nls*nmask*ipure;
       for(imask=0;imask<nmask;imask++) {
 	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_mm[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
+	copy_matrix(lmax, c->xi_mm[imask][ipure], &(ldout[ind_sofar+indpure+indmask]));
       }
     }
     ind_sofar+=nmask*c->npure_ss*nls*nls;
@@ -10256,58 +10251,6 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_master_calculator_lfac_set(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
-  PyObject *resultobj = 0;
-  nmt_master_calculator *arg1 = (nmt_master_calculator *) 0 ;
-  double *arg2 = (double *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  void *argp2 = 0 ;
-  int res2 = 0 ;
-  PyObject *swig_obj[2] ;
-  
-  if (!SWIG_Python_UnpackTuple(args, "master_calculator_lfac_set", 2, 2, swig_obj)) SWIG_fail;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1,SWIGTYPE_p_nmt_master_calculator, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "master_calculator_lfac_set" "', argument " "1"" of type '" "nmt_master_calculator *""'"); 
-  }
-  arg1 = (nmt_master_calculator *)(argp1);
-  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2,SWIGTYPE_p_double, SWIG_POINTER_DISOWN |  0 );
-  if (!SWIG_IsOK(res2)) {
-    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "master_calculator_lfac_set" "', argument " "2"" of type '" "double *""'"); 
-  }
-  arg2 = (double *)(argp2);
-  if (arg1) (arg1)->lfac = arg2;
-  resultobj = SWIG_Py_Void();
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_master_calculator_lfac_get(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
-  PyObject *resultobj = 0;
-  nmt_master_calculator *arg1 = (nmt_master_calculator *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  PyObject *swig_obj[1] ;
-  double *result = 0 ;
-  
-  if (!args) SWIG_fail;
-  swig_obj[0] = args;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1,SWIGTYPE_p_nmt_master_calculator, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "master_calculator_lfac_get" "', argument " "1"" of type '" "nmt_master_calculator *""'"); 
-  }
-  arg1 = (nmt_master_calculator *)(argp1);
-  result = (double *) ((arg1)->lfac);
-  resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_double, 0 |  0 );
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
 SWIGINTERN PyObject *_wrap_master_calculator_pure_any_set(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
   PyObject *resultobj = 0;
   nmt_master_calculator *arg1 = (nmt_master_calculator *) 0 ;
@@ -16508,8 +16451,6 @@ static PyMethodDef SwigMethods[] = {
 	 { "master_calculator_xi_pp_get", _wrap_master_calculator_xi_pp_get, METH_O, NULL},
 	 { "master_calculator_xi_mm_set", _wrap_master_calculator_xi_mm_set, METH_VARARGS, NULL},
 	 { "master_calculator_xi_mm_get", _wrap_master_calculator_xi_mm_get, METH_O, NULL},
-	 { "master_calculator_lfac_set", _wrap_master_calculator_lfac_set, METH_VARARGS, NULL},
-	 { "master_calculator_lfac_get", _wrap_master_calculator_lfac_get, METH_O, NULL},
 	 { "master_calculator_pure_any_set", _wrap_master_calculator_pure_any_set, METH_VARARGS, NULL},
 	 { "master_calculator_pure_any_get", _wrap_master_calculator_pure_any_get, METH_O, NULL},
 	 { "master_calculator_npure_0s_set", _wrap_master_calculator_npure_0s_set, METH_VARARGS, NULL},

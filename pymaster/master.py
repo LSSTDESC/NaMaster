@@ -9,6 +9,11 @@ def get_master_coefficients(pcl_mask, lmax, spin1, spin2,
     Calculate the master coefficients for a set of mask power spectra
     and a given set of spin and purification combinations.
 
+    Unless the Toeplitz approximation is used, no approximations are made, with
+    a cost that scales like :math:`\\ell_{\\rm max}^2`. It uses recursions
+    between the elements of each matrix, so elements that are much smaller
+    than the ones around them have larger fractional errors.
+
     Args:
         pcl_mask (`array`): The power spectrum of the mask(s). You
             can provide multiple masks at once by passing a 2D array
@@ -27,7 +32,9 @@ def get_master_coefficients(pcl_mask, lmax, spin1, spin2,
             approximation described in `Louis et al. 2020
             <https://arxiv.org/abs/2010.14344>`_ will be used.
             In that case, this quantity corresponds to
-            :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper.
+            :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper. Note
+            that this is not faster than the exact calculation. It is
+            ignored if ``pure_any`` is ``True``.
         l_exact (:obj:`int`): If ``l_toeplitz>0``, it corresponds to
             :math:`\\ell_{\\rm exact}` in Fig. 3 of the paper.
             Ignored if ``l_toeplitz<=0``.

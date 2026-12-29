@@ -692,7 +692,6 @@ typedef struct {
   int has_ss;
   flouble ****xi_pp;
   flouble ****xi_mm;
-  double *lfac;
   int pure_any;
   int npure_0s;
   int npure_ss;

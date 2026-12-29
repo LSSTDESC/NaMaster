@@ -433,6 +433,7 @@ class NmtWorkspace(object):
                 <https://arxiv.org/abs/2010.14344>`_ will be used.
                 In that case, this quantity corresponds to
                 :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper.
+                Note that this is not faster than the exact calculation.
             l_exact (:obj:`int`): If ``l_toeplitz>0``, it corresponds to
                 :math:`\\ell_{\\rm exact}` in Fig. 3 of the paper.
                 Ignored if ``l_toeplitz<=0``.

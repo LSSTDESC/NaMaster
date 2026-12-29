@@ -1,3 +1,8 @@
+# Unreleased
+- Fast exact calculation of all curved-sky mode-coupling coefficients, scaling as lmax^2
+- Fixed mode-coupling coefficients of spin-s fields (s different from 0 or 2) with purified spin-2 ones when the latter is the second field
+- The mask power spectrum can be shorter than lmax
+
 # v3.0
 - Implemented covariances for catalog-based fields (#247)
 - Implemented method to calculate C_ells needed in the iNKA covariance (#246)
