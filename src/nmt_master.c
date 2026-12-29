@@ -19,7 +19,7 @@ static int lend_toeplitz(int l2, int l_toeplitz, int l_exact, int dl_band, int l
     if(l2<=l_exact)
       l_end = lmax;
     else if(l2<=l_toeplitz)
-      l_end = l2+dl_band;
+      l_end = l2+NMT_MAX(dl_band,0);
     else
       l_end = l2;
   }
@@ -109,7 +109,7 @@ nmt_master_calculator *nmt_compute_master_coefficients(int lmax, int lmax_mask,
 {
   int ic, ip, ii;
   nmt_master_calculator *c=my_malloc(sizeof(nmt_master_calculator));
-  c->pure_any=pure_any;
+  c->pure_any=pure_any && ((s1!=0) || (s2!=0)); //Nothing to purify for two scalars
   c->npcl=npcl;
   c->lmax=lmax;
   c->lmax_mask=lmax_mask;

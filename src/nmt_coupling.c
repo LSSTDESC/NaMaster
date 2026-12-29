@@ -26,7 +26,6 @@
 // Number of values of lb stored before writing out to a transposed matrix, and block size
 // used to symmetrise.
 #define NMT_COUPLING_BLOCK 32
-#define NMT_COUPLING_MAX_STARTS 32
 
 // Half of a matrix, with la >= lb
 typedef struct {
@@ -37,7 +36,7 @@ typedef struct {
   int lb_min,la_min; //Smallest multipoles allowed by the spins
   int has_odd; //Whether we need the l+l'+L=odd part
   int nstart; //Number of starting points
-  int lstart[NMT_COUPLING_MAX_STARTS]; //Starting points, in decreasing order
+  int *lstart; //Starting points, in decreasing order
   double *start; //Values for lb=lstart-1 and lb=lstart
 } nmt_coupling_half;
 
@@ -55,7 +54,8 @@ static double *get_start(nmt_coupling_half *h,int lmax,int istart,int imask,int 
 
 static void init_half(nmt_coupling_half *h,nmt_coupling_def *def,int transpose,int lmax)
 {
-  int ratio,power,first,zero_odd;
+  int l,power,first,zero_odd;
+  double ratio;
 
   h->def=def;
   h->transpose=transpose;
@@ -66,6 +66,7 @@ static void init_half(nmt_coupling_half *h,nmt_coupling_def *def,int transpose,i
   h->lb_min=NMT_MAX(abs(h->sb1),abs(h->sb2));
   h->la_min=NMT_MAX(abs(h->sa1),abs(h->sa2));
   h->nstart=0;
+  h->lstart=NULL;
   h->start=NULL;
 
   //If either 3j has no spins it is zero for odd l+l'+L. Otherwise, the odd part is needed
@@ -77,17 +78,16 @@ static void init_half(nmt_coupling_half *h,nmt_coupling_def *def,int transpose,i
   if((h->lb_min>lmax) || (h->la_min>lmax))
     return;
 
-  //Errors grow like (lb/lb_start)^power. Limit this to ~2^12.
+  //Errors grow like (lb/lb_start)^power. Limit this to about 2^12 for any spin.
   power=abs(h->sb1)+abs(h->sb2);
-  ratio=8;
-  while((ratio>2) && (power*log2((double)ratio)>12.001))
-    ratio--;
+  ratio=NMT_MIN(8.,pow(2.,12./NMT_MAX(power,1)));
 
   first=NMT_MAX(h->lb_min,1);
-  int l=lmax/ratio;
-  while((l>first) && (h->nstart<NMT_COUPLING_MAX_STARTS-1)) {
+  h->lstart=my_malloc((lmax+2)*sizeof(int));
+  l=(int)(lmax/ratio);
+  while(l>first) {
     h->lstart[h->nstart++]=l;
-    l/=ratio;
+    l=NMT_MIN(l-1,(int)(l/ratio));
   }
   h->lstart[h->nstart++]=first;
   h->start=my_calloc((size_t)(2*lmax+3)*2*(1+h->has_odd)*def->nmask*h->nstart,sizeof(double));
@@ -331,8 +331,10 @@ void nmt_compute_couplings(int lmax,int lmax_mask,int ndef,nmt_coupling_def *def
     }
   }
 
-  for(ih=0;ih<nhalf;ih++)
+  for(ih=0;ih<nhalf;ih++) {
+    free(halves[ih].lstart);
     free(halves[ih].start);
+  }
   free(halves);
   free(tasks);
 }

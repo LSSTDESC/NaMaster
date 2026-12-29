@@ -105,7 +105,8 @@ def wigner3j(l1, l2, m1, m2):
                     for k in range(kmin, kmax+1))
         sq = Fraction(fac(l1+l2-L, l1-l2+L, -l1+l2+L), fac(l1+l2+L+1))
         sq *= total**2 * fac(l1+m1, l1-m1, l2+m2, l2-m2, L+m3, L-m3)
-        w[L] = (-1)**(l1-l2-m3) * np.sign(float(total)) * math.sqrt(sq)
+        sign = (-1)**(l1-l2-m3) * (1 if total > 0 else -1)
+        w[L] = sign * math.sqrt(sq)
     return w
 
 
@@ -174,6 +175,26 @@ def test_general_mcm_direct(spins):
         assert np.allclose(xi, m, rtol=0, atol=1E-12)
 
 
+@pytest.mark.parametrize('spins', [(0, 2), (2, 2), (1, 4), (3, 3),
+                                   (12, 7), (20, 20)])
+def test_master_coeff_direct_high_l(spins):
+    # Some elements at larger l, where the recursions are restarted
+    lmax = 90
+    pcl = np.random.default_rng(1234).normal(size=2*lmax+1)
+    wl = pcl*(2*np.arange(2*lmax+1)+1)/(4*np.pi)
+    xi = nmt.get_master_coefficients(pcl, lmax, *spins)
+    for l1, l2 in [(20, 21), (30, 90), (90, 30), (89, 89), (60, 77)]:
+        w = wigner3j(l1, l2, spins[0], -spins[0])
+        w = w*wigner3j(l1, l2, spins[1], -spins[1])*wl[:l1+l2+1]
+        par = (l1+l2) % 2
+        if 0 in spins:
+            res = [(xi['0s'][0], par)]
+        else:
+            res = [(xi['pp'][0], par), (xi['mm'][0], 1-par)]
+        for mat, start in res:
+            assert np.fabs(mat[l1, l2]-np.sum(w[start::2])) < 1E-10
+
+
 def test_master_coeff_pure():
     lmax = 10
     pcl = 1/(1+np.arange(2*lmax+1.))
@@ -228,9 +249,10 @@ def test_master_coeff_high_l():
     assert np.allclose(xi['00'], 1, rtol=0, atol=1E-10)
     assert np.allclose(xi['0s'][0], 0, rtol=0, atol=1E-10)
     assert np.allclose(xi['pp'][0]+xi['mm'][0], one, rtol=0, atol=1E-10)
-    xi = nmt.get_master_coefficients(pcl, lmax, 4, 4)
-    assert np.allclose((xi['pp'][0]+xi['mm'][0])[4:, 4:], 1,
-                       rtol=0, atol=1E-10)
+    for s in [4, 10, 30]:
+        xi = nmt.get_master_coefficients(pcl, lmax, s, s)
+        assert np.allclose((xi['pp'][0]+xi['mm'][0])[s:, s:], 1,
+                           rtol=0, atol=1E-10)
 
 
 def test_toeplitz_raises():
