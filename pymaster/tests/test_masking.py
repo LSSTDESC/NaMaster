@@ -83,3 +83,36 @@ def test_mask_smooth():
     assert np.fabs(np.amax(msk_apo)-1) < 1E-3
     # All masked pixels are still masked
     assert np.all(msk_apo[MT.msk == 0] == 0)
+
+
+@pytest.mark.parametrize('nside', [4, 16, 32])
+@pytest.mark.parametrize('aposize', [5., 20., 80.])
+def test_mask_brute_force(nside, aposize):
+    # Compare with the distance to all masked pixels
+    npix = hp.nside2npix(nside)
+    rng = np.random.default_rng(1234)
+    vec = np.array(hp.pix2vec(nside, np.arange(npix)))
+    th, ph = hp.pix2ang(nside, np.arange(npix))
+    for masked in [np.arange(npix) == 0, np.arange(npix) == npix//2,
+                   rng.uniform(size=npix) < 0.02,
+                   np.fabs(th-1.4-0.3*np.sin(ph)) < 0.3]:
+        msk = np.where(masked, 0, rng.uniform(0.5, 1, npix))
+        x2 = np.amin(1-vec.T @ vec[:, masked], axis=1)
+        x = np.sqrt(np.clip(x2/(1-np.cos(np.radians(aposize))), 0, 1))
+        x[masked] = 0
+        for apotype, f in [('C1', x-np.sin(2*np.pi*x)/(2*np.pi)),
+                           ('C2', 0.5*(1-np.cos(np.pi*x)))]:
+            msk_apo = nmt.mask_apodization(msk, aposize, apotype=apotype)
+            assert np.amax(np.fabs(msk_apo-msk*f)) < 1E-10
+
+        # First step of smooth apodization
+        radius = 2.5*np.radians(aposize)
+        if radius > np.pi:
+            with pytest.raises(RuntimeError):
+                nmt.mask_apodization(msk, aposize, apotype='Smooth')
+            continue
+        msk_apo = nmt.nmtlib.apomask(msk, npix, aposize, 'Smooth')
+        dist = np.arccos(np.clip(1-x2, -1, 1))
+        assert np.all(msk_apo[dist < radius] == 0)
+        far = dist > radius+np.radians(hp.nside2resol(nside, arcmin=True)/60)*3
+        assert np.all(msk_apo[far] == msk[far])

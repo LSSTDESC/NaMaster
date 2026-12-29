@@ -1,6 +1,29 @@
 #include "config.h"
 #include "utils.h"
 
+// Distance (in pixels) from each pixel to the closest masked pixel in the same row. Values are
+// larger than nx if there aren't any.
+static int *get_row_distances(nmt_flatsky_info *fs,flouble *mask)
+{
+  int iy;
+  int *dist=my_malloc(fs->npix*sizeof(int));
+#pragma omp parallel for
+  for(iy=0;iy<fs->ny;iy++) {
+    int ix,d;
+    int *dr=&(dist[iy*((long)fs->nx)]);
+    flouble *m=&(mask[iy*((long)fs->nx)]);
+    for(ix=0,d=fs->nx+1;ix<fs->nx;ix++) {
+      d=(m[ix]<=0) ? 0 : NMT_MIN(d+1,fs->nx+1);
+      dr[ix]=d;
+    }
+    for(ix=fs->nx-1,d=fs->nx+1;ix>=0;ix--) {
+      d=(m[ix]<=0) ? 0 : NMT_MIN(d+1,fs->nx+1);
+      dr[ix]=NMT_MIN(dr[ix],d);
+    }
+  }
+  return dist;
+}
+
 static void apodize_mask_CX(nmt_flatsky_info *fs,flouble *mask_in,flouble *mask_out,
 			    flouble aposize,char *apotype)
 {
@@ -16,8 +39,10 @@ static void apodize_mask_CX(nmt_flatsky_info *fs,flouble *mask_in,flouble *mask_
   if(mask_out!=mask_in)
     memcpy(mask_out,mask_in,fs->nx*fs->ny*sizeof(flouble));
 
+  int *row_dist=get_row_distances(fs,mask_in);
+
 #pragma omp parallel default(none)			\
-  shared(fs,mask_in,mask_out,aporad,apotyp)
+  shared(fs,mask_in,mask_out,aporad,apotyp,row_dist)
   {
     int iy;
     flouble **rarr;
@@ -47,16 +72,12 @@ static void apodize_mask_CX(nmt_flatsky_info *fs,flouble *mask_in,flouble *mask_
 	if(mask_in[index]>0) {
 	  int iyy;
 	  for(iyy=0;iyy<=2*ny_patch;iyy++) {
-	    int ixx;
+	    int idx;
 	    if(iy+iyy-ny_patch<0) continue;
 	    if(iy+iyy-ny_patch>=fs->ny) break;
-	    for(ixx=0;ixx<=2*nx_patch;ixx++) {
-	      if(ix+ixx-nx_patch<0) continue;
-	      if(ix+ixx-nx_patch>=fs->nx) break;
-	      int index2=ix+ixx-nx_patch+fs->nx*(iy+iyy-ny_patch);
-	      if(mask_in[index2]<=0)
-		if(rarr[iyy][ixx]<rmin) rmin=rarr[iyy][ixx];
-	    }
+	    idx=row_dist[ix+fs->nx*(iy+iyy-ny_patch)];
+	    if((idx<=nx_patch) && (rarr[iyy][nx_patch+idx]<rmin))
+	      rmin=rarr[iyy][nx_patch+idx];
 	  }
 	  if(rmin<x_thr) {
 	    flouble f,xn;
@@ -78,6 +99,7 @@ static void apodize_mask_CX(nmt_flatsky_info *fs,flouble *mask_in,flouble *mask_
       free(rarr[iy]);
     free(rarr);
   } //end omp parallel
+  free(row_dist);
 }
 
 static void apodize_mask_smooth(nmt_flatsky_info *fs,flouble *mask_in,flouble *mask_out,flouble aposize)
@@ -88,8 +110,10 @@ static void apodize_mask_smooth(nmt_flatsky_info *fs,flouble *mask_in,flouble *m
   fcomplex *alms_dum=my_malloc(fs->ny*(fs->nx/2+1)*sizeof(fcomplex));
   memcpy(mask_dum,mask_in,npix*sizeof(flouble));
 
+  int *row_dist=get_row_distances(fs,mask_in);
+
 #pragma omp parallel default(none)		\
-  shared(fs,npix,mask_in,mask_dum,aporad)
+  shared(fs,npix,mask_in,mask_dum,aporad,row_dist)
   {
     int iy;
     flouble **rarr;
@@ -114,20 +138,15 @@ static void apodize_mask_smooth(nmt_flatsky_info *fs,flouble *mask_in,flouble *m
       int ix;
       for(ix=0;ix<fs->nx;ix++) {
 	int index=ix+fs->nx*iy;
-	if(mask_in[index]<=0) {
-	  int iyy;
-	  for(iyy=0;iyy<=2*ny_patch;iyy++) {
-	    int ixx;
-	    if(iy+iyy-ny_patch<0) continue;
-	    if(iy+iyy-ny_patch>=fs->ny) break;
-	    for(ixx=0;ixx<=2*nx_patch;ixx++) {
-	      if(ix+ixx-nx_patch<0) continue;
-	      if(ix+ixx-nx_patch>=fs->nx) break;
-	      if(rarr[iyy][ixx]<=x_thr) {
-		int index2=ix+ixx-nx_patch+fs->nx*(iy+iyy-ny_patch);
-		mask_dum[index2]*=0;
-	      }
-	    }
+	int iyy;
+	for(iyy=0;iyy<=2*ny_patch;iyy++) {
+	  int idx;
+	  if(iy+iyy-ny_patch<0) continue;
+	  if(iy+iyy-ny_patch>=fs->ny) break;
+	  idx=row_dist[ix+fs->nx*(iy+iyy-ny_patch)];
+	  if((idx<=nx_patch) && (rarr[iyy][nx_patch+idx]<=x_thr)) {
+	    mask_dum[index]=0;
+	    break;
 	  }
 	}
       }
@@ -136,6 +155,8 @@ static void apodize_mask_smooth(nmt_flatsky_info *fs,flouble *mask_in,flouble *m
       free(rarr[iy]);
     free(rarr);
   } //end omp parallel
+
+  free(row_dist);
 
   fs_map2alm(fs,1,0,&mask_dum,&alms_dum);
   fs_alter_alm(fs,aporad*180*60*2.355/M_PI,alms_dum,alms_dum,NULL,0);
