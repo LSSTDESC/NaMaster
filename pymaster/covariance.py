@@ -69,6 +69,22 @@ def _get_mask_prod_alm(f1, f2):
     return mask_p_alm, minfo
 
 
+def _same_mask_field(field, fields):
+    """ Returns the index of the first of ``fields`` which has the same mask
+    as ``field``. Catalog-based fields are only matched to themselves.
+    """
+    for i, f in enumerate(fields):
+        if f is field:
+            return i
+        if (_is_catalog(f) or _is_catalog(field) or
+                not f.is_compatible(field) or
+                f.ainfo_mask.lmax != field.ainfo_mask.lmax or
+                f.n_iter_mask != field.n_iter_mask):
+            continue
+        if np.array_equal(f.get_mask(), field.get_mask()):
+            return i
+
+
 class _NmtCovIdxHandler(object):
     _xi_comb = {(0, 0, 0, 0): [(0, 0), (0, 0)],
                 (0, 0, 0, 2): [(0, 0), (0, 0)],
@@ -297,6 +313,26 @@ def _sqz(d, k, i):
             assert x.ndim == 4
             return x[0][i]
     return None
+
+
+def _bin_both_sides(xi, cl1, cl2, bins1, bins2):
+    """ Bins ``cl1[i, l1]*xi[l1, l2]*cl2[j, l2]`` over ``l1`` and ``l2``
+    for all ``i`` and ``j``. The output has shape
+    ``(len(cl1), nbands1, len(cl2), nbands2)``.
+    """
+    half = np.zeros([bins1.get_n_bands(), len(cl1), xi.shape[1]])
+    for b, hb in enumerate(half):
+        ls = bins1.get_ell_list(b)
+        ws = bins1.get_weight_list(b)*bins1.get_fell_list(b)
+        np.dot(cl1[:, ls]*ws, xi[ls], out=hb)
+    half = np.transpose(half, axes=[1, 0, 2])
+    out = np.zeros([len(cl1), bins1.get_n_bands(),
+                    len(cl2), bins2.get_n_bands()])
+    for b in range(bins2.get_n_bands()):
+        ls = bins2.get_ell_list(b)
+        ws = bins2.get_weight_list(b)*bins2.get_fell_list(b)
+        out[:, :, :, b] = np.dot(half[:, :, ls], (cl2[:, ls]*ws).T)
+    return out
 
 
 class NmtCovarianceWorkspace(object):
@@ -581,10 +617,23 @@ class NmtCovarianceWorkspace(object):
         ut._toeplitz_sanity(self.l_toeplitz, self.l_exact, self.dl_band,
                             lmax, fla1, flb1)
 
-        s11_lm, _ = _get_mask_prod_alm(fla1, flb1)
-        s22_lm, _ = _get_mask_prod_alm(fla2, flb2)
-        s12_lm, _ = _get_mask_prod_alm(fla1, flb2)
-        s21_lm, _ = _get_mask_prod_alm(fla2, flb1)
+        # Transform only products of different masks
+        prods = {}
+
+        def get_prod_alm(f1, f2):
+            pair = _same_mask_field(f1, fields), _same_mask_field(f2, fields)
+            if pair not in prods:
+                prods[pair], _ = _get_mask_prod_alm(f1, f2)
+                if (f1.is_compatible(f2) and
+                        f1.n_iter_mask == f2.n_iter_mask):
+                    prods[pair[::-1]] = prods[pair]
+            return prods[pair]
+
+        fields = [fla1, fla2, flb1, flb2]
+        s11_lm = get_prod_alm(fla1, flb1)
+        s22_lm = get_prod_alm(fla2, flb2)
+        s12_lm = get_prod_alm(fla1, flb2)
+        s21_lm = get_prod_alm(fla2, flb1)
         pcl_mask_S11_S22 = hp.alm2cl(s11_lm, s22_lm, lmax=lmax_mask)
         pcl_mask_S12_S21 = hp.alm2cl(s12_lm, s21_lm, lmax=lmax_mask)
 
@@ -796,76 +845,92 @@ class NmtCovarianceWorkspace(object):
                              "than the covariance workspace."
                              f" Expected {self.lmax}, but got ({wa.lmax}, {wb.lmax}).")  # noqa: E501
 
-        # Symmetrized power spectra
-        cla1b1 = np.array(cla1b1)
-        cla1b2 = np.array(cla1b2)
-        cla2b1 = np.array(cla2b1)
-        cla2b2 = np.array(cla2b2)
-        clprod_1122 = cla1b1[:, None, :, None] * cla2b2[None, :, None, :]
-        clprod_1122 = 0.5*(clprod_1122 + np.swapaxes(clprod_1122, 2, 3))
-        clprod_1221 = cla1b2[:, None, :, None] * cla2b1[None, :, None, :]
-        clprod_1221 = 0.5*(clprod_1221 + np.swapaxes(clprod_1221, 2, 3))
-        clt1122_NS = 0.5*(cla2b2[:, None, :]+cla2b2[:, :, None])
-        clt1221_NS = 0.5*(cla2b1[:, None, :]+cla2b1[:, :, None])
-        clt1122_SN = 0.5*(cla1b1[:, None, :]+cla1b1[:, :, None])
-        clt1221_SN = 0.5*(cla1b2[:, None, :]+cla1b2[:, :, None])
-        nba = self.lmax+1 if coupled else wa.nbands
-        nbb = self.lmax+1 if coupled else wb.nbands
-        len_a = wa.ncls * nba
-        len_b = wb.ncls * nbb
+        nl = self.lmax+1
+        cls = [[np.array(cl)[:, :nl] for cl in cl_pair]
+               for cl_pair in [(cla1b1, cla2b2), (cla1b2, cla2b1)]]
+        one = np.ones([1, nl])
+        nba = nl if coupled else wa.nbands
+        nbb = nl if coupled else wb.nbands
 
         covar = np.zeros([self.nclsa, self.nclsb, nba, nbb])
-        for ia in range(self.nclsa):
-            for ib in range(self.nclsb):
-                cov = np.zeros([self.lmax+1, self.lmax+1])
-                # Signal=signal
-                for (i, j), sign, sxi in zip(*self._idxh.info_SS_1122[ia][ib]):
-                    cov += (sign * clprod_1122[i, j] * self.xiSS[0][sxi])
-                for (i, j), sign, sxi in zip(*self._idxh.info_SS_1221[ia][ib]):
-                    cov += (sign * clprod_1221[i, j] * self.xiSS[1][sxi])
-                # Signal-noise
-                if self.has_SN[0]:  # 1122
-                    for i, sign, sxi in zip(*self._idxh.info_SN_1122[ia][ib]):
-                        cov += sign*self.xiSN[0][sxi]*clt1122_SN[i]
-                if self.has_SN[1]:  # 1221
-                    for i, sign, sxi in zip(*self._idxh.info_SN_1221[ia][ib]):
-                        cov += sign*self.xiSN[1][sxi]*clt1221_SN[i]
-                # Noise-signal
-                if self.has_NS[0]:  # 1122
-                    for i, sign, sxi in zip(*self._idxh.info_NS_1122[ia][ib]):
-                        cov += sign*self.xiNS[0][sxi]*clt1122_NS[i]
-                if self.has_NS[1]:  # 1221
-                    for i, sign, sxi in zip(*self._idxh.info_NS_1221[ia][ib]):
-                        cov += sign*self.xiNS[1][sxi]*clt1221_NS[i]
-                # Noise-noise
-                if self.has_NN[0]:  # 1122
-                    sign, sxi = self._idxh.info_NN_1122[ia][ib]
-                    if sxi is not None:
-                        cov += sign*self.xiNN[0][sxi]
-                if self.has_NN[1]:  # 1221
-                    sign, sxi = self._idxh.info_NN_1221[ia][ib]
-                    if sxi is not None:
-                        cov += sign*self.xiNN[1][sxi]
-
-                # Bin if needed
-                if not coupled:
-                    # Bin rows and transpose
-                    cov = np.array([wb.bins.bin_cell(row) for row in cov]).T
-                    # Bin former columns and transpose back
-                    cov = np.array([wa.bins.bin_cell(col) for col in cov]).T
-
-                covar[ia, ib, :, :] = cov
+        for iw in range(2):  # Loop over Wick contractions (1122 and 1221)
+            clf, clg = cls[iw]
+            # Signal-signal
+            self._add_covar_terms(covar, self.xiSS[iw], clf, clg,
+                                  [self._idxh.info_SS_1122,
+                                   self._idxh.info_SS_1221][iw],
+                                  wa.bins, wb.bins, coupled)
+            # Signal-noise
+            if self.has_SN[iw]:
+                self._add_covar_terms(covar, self.xiSN[iw], clf, one,
+                                      [self._idxh.info_SN_1122,
+                                       self._idxh.info_SN_1221][iw],
+                                      wa.bins, wb.bins, coupled)
+            # Noise-signal
+            if self.has_NS[iw]:
+                self._add_covar_terms(covar, self.xiNS[iw], one, clg,
+                                      [self._idxh.info_NS_1122,
+                                       self._idxh.info_NS_1221][iw],
+                                      wa.bins, wb.bins, coupled)
+            # Noise-noise
+            if self.has_NN[iw]:
+                self._add_covar_terms(covar, self.xiNN[iw], one, one,
+                                      [self._idxh.info_NN_1122,
+                                       self._idxh.info_NN_1221][iw],
+                                      wa.bins, wb.bins, coupled)
 
         # [Nl, Np, Nl, Np]
         covar = np.transpose(covar, axes=[2, 0, 3, 1])
         # Flatten both sides
-        covar = covar.reshape([len_a, len_b])
+        covar = covar.reshape([wa.ncls * nba, wb.ncls * nbb])
         # Decouple if needed
         if not coupled:
-            imcma = np.linalg.inv(wa.mcm_binned)
-            imcmb = np.linalg.inv(wb.mcm_binned)
-            covar = np.einsum('ik,jl,kl->ij', imcma, imcmb, covar)
+            covar = np.linalg.solve(wa.mcm_binned, covar)
+            covar = np.linalg.solve(wb.mcm_binned, covar.T).T
         return covar
+
+    def _add_covar_terms(self, covar, xis, clf, clg, info, bins_a, bins_b,
+                         coupled):
+        """ Adds to ``covar`` all terms of the form
+        ``s*xi[l1, l2]*(clf[i, l1]*clg[j, l2]+clf[i, l2]*clg[j, l1])/2``,
+        binned over ``l1`` and ``l2`` unless ``coupled`` is ``True``.
+        """
+        # Collect the coefficients of all terms involving each xi:
+        # coeffs[xi][ia, ib, i, j]
+        coeffs = {}
+        for ia in range(self.nclsa):
+            for ib in range(self.nclsb):
+                if isinstance(info[ia][ib][0], np.ndarray):
+                    terms = zip(*info[ia][ib])
+                else:  # Noise-noise: a single term with no indices
+                    sign, sxi = info[ia][ib]
+                    terms = [] if sxi is None else [((0, 0), sign, sxi)]
+                for ids, sign, sxi in terms:
+                    if np.ndim(ids) == 0:
+                        # Signal-noise or noise-signal. In both cases one of
+                        # clf and clg has a single element.
+                        ids = np.unravel_index(ids, (len(clf), len(clg)))
+                    if sxi not in coeffs:
+                        coeffs[sxi] = np.zeros([self.nclsa, self.nclsb,
+                                                len(clf), len(clg)])
+                    coeffs[sxi][ia, ib, ids[0], ids[1]] += sign
+
+        for sxi, coeff in coeffs.items():
+            xi = xis[sxi]
+            if coupled:
+                for ia in range(self.nclsa):
+                    for ib in range(self.nclsb):
+                        if np.any(coeff[ia, ib]):
+                            clprod = clf.T @ (0.5*coeff[ia, ib] @ clg)
+                            clprod = clprod + clprod.T
+                            clprod *= xi
+                            covar[ia, ib] += clprod
+            else:
+                # The binned matrices have shape (nf, nba, ng, nbb)
+                cov = _bin_both_sides(xi, clf, clg, bins_a, bins_b)
+                covar += 0.5*np.einsum('abij,ipjq->abpq', coeff, cov)
+                cov = _bin_both_sides(xi, clg, clf, bins_a, bins_b)
+                covar += 0.5*np.einsum('abij,jpiq->abpq', coeff, cov)
 
 
 class NmtCovarianceWorkspaceFlat(object):

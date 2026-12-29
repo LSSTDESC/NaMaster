@@ -975,3 +975,53 @@ def test_general_mcm_error():
     # Only "all", "even" and "odd" allowed
     with pytest.raises(ValueError):
         nmt.get_general_coupling_matrix(pclm, 2, 2, 2, 2, parity='seven')
+
+
+@pytest.mark.parametrize('spin1,spin2', [(0, 0), (0, 2), (2, 2)])
+def test_deprojection_bias_direct_sum(spin1, spin2):
+    # Compare with sums over all pairs of templates
+    nside = 16
+    lmax = 3*nside-1
+    npix = hp.nside2npix(nside)
+    rng = np.random.default_rng(1234)
+    th, ph = hp.pix2ang(nside, np.arange(npix))
+    masks = [np.clip(1.5-th, 0, 1), np.clip(1.7+0.2*np.sin(ph)-th, 0, 1)]
+    f1, f2 = [nmt.NmtField(m, rng.normal(size=(2 if s else 1, npix)), spin=s,
+                           templates=rng.normal(size=(n, 2 if s else 1, npix)),
+                           n_iter=0)
+              for m, s, n in zip(masks, [spin1, spin2], [2, 3])]
+    clg = rng.uniform(size=(f1.nmaps, f2.nmaps, lmax+1))
+
+    def filter_map(fa, fb, t, cl):
+        # Multiply by mask, transform, multiply by C_l, transform back
+        alm = nmt.utils.map2alm(t*fa.mask, fa.spin, fa.minfo, fa.ainfo,
+                                n_iter=0)
+        alm = np.array([sum(hp.almxfl(alm[i], cl[i, j])
+                            for i in range(fa.nmaps))
+                        for j in range(fb.nmaps)])
+        return fb.mask*nmt.utils.alm2map(alm, fb.spin, fb.minfo, fb.ainfo)
+
+    def pcl(alm1, alm2):
+        return np.array([[hp.alm2cl(a, b) for b in alm2] for a in alm1])
+
+    def sht(f, m):
+        return nmt.utils.map2alm(m, f.spin, f.minfo, f.ainfo, n_iter=0)
+
+    clb = np.zeros_like(clg)
+    maps1 = [filter_map(f1, f2, t, clg) for t in f1.temp]
+    maps2 = [filter_map(f2, f1, t, np.swapaxes(clg, 0, 1)) for t in f2.temp]
+    prod = np.array([[np.sum(t*m)*4*np.pi/npix for m in maps2]
+                     for t in f1.temp])
+    for i in range(2):
+        for j in range(2):
+            clb -= f1.iM[i, j]*pcl(f1.alm_temp[i], sht(f2, maps1[j]))
+    for i in range(3):
+        for j in range(3):
+            clb -= f2.iM[i, j]*pcl(sht(f1, maps2[j]), f2.alm_temp[i])
+    coeff = f1.iM @ prod @ f2.iM
+    for i in range(2):
+        for j in range(3):
+            clb += coeff[i, j]*pcl(f1.alm_temp[i], f2.alm_temp[j])
+    clb = clb.reshape([-1, lmax+1])
+    clb2 = nmt.deprojection_bias(f1, f2, clg.reshape([-1, lmax+1]), n_iter=0)
+    assert np.amax(np.abs(clb-clb2)) < 1E-10*np.amax(np.abs(clb))

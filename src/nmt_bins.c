@@ -127,6 +127,23 @@ nmt_binning_scheme *nmt_bins_create(int nell,int *bpws,int *ells,flouble *weight
   return bins;
 }
 
+// Bins one row of the output of nmt_bin_mcm_oneside, before multiplying by the beams.
+static void bin_mcm_row(nmt_binning_scheme *bin,int ncls,flouble *mcm_in,
+			int ib,int icl,flouble *row)
+{
+  int i1;
+  long jj;
+  long nrow=((long)ncls)*(bin->ell_max+1);
+
+  memset(row,0,nrow*sizeof(flouble));
+  for(i1=0;i1<bin->nell_list[ib];i1++) {
+    flouble wf=bin->f_ell[ib][i1]*bin->w_list[ib][i1];
+    flouble *mcm_row=&(mcm_in[(((long)ncls)*bin->ell_list[ib][i1]+icl)*nrow]);
+    for(jj=0;jj<nrow;jj++)
+      row[jj]+=wf*mcm_row[jj];
+  }
+}
+
 void nmt_bin_mcm_oneside(nmt_binning_scheme *bin,
 			 int ncls,
 			 flouble *mcm_in,
@@ -134,39 +151,25 @@ void nmt_bin_mcm_oneside(nmt_binning_scheme *bin,
 			 flouble *beam1,
 			 flouble *beam2)
 {
-  memset(mcm_out,0,
-	 ncls*ncls*bin->n_bands*(bin->ell_max+1)*sizeof(flouble));
-
 #pragma omp parallel default(none)		\
   shared(bin,ncls,mcm_in,mcm_out,beam1,beam2)
   {
-    int l2;
+    int irow;
     int nls=bin->ell_max+1;
 
 #pragma omp for schedule(dynamic)
-    for(l2=0;l2<=bin->ell_max;l2++) {
-      int icl2;
-      flouble beams=beam1[l2]*beam2[l2];
-      for(icl2=0;icl2<ncls;icl2++) {
-	int ib1;
-	for(ib1=0;ib1<bin->n_bands;ib1++) {
-	  int i1;
-	  for(i1=0;i1<bin->nell_list[ib1];i1++) {
-	    int icl1;
-	    int l1=bin->ell_list[ib1][i1];
-	    for(icl1=0;icl1<ncls;icl1++) {
-	      int index_out=((ncls*ib1+icl1)*nls+l2)*ncls+icl2;
-	      int index_in=((ncls*l1+icl1)*nls+l2)*ncls+icl2;
-	      flouble mcmin=mcm_in[index_in];
-	      flouble wf=bin->f_ell[ib1][i1]*bin->w_list[ib1][i1];
-	      mcm_out[index_out]+=mcmin*beams*wf;
-	    }
-	  }
-	}
+    for(irow=0;irow<ncls*bin->n_bands;irow++) {
+      int l2,icl2;
+      flouble *row=&(mcm_out[((long)irow)*ncls*nls]);
+      bin_mcm_row(bin,ncls,mcm_in,irow/ncls,irow%ncls,row);
+      for(l2=0;l2<nls;l2++) {
+	flouble beams=beam1[l2]*beam2[l2];
+	for(icl2=0;icl2<ncls;icl2++)
+	  row[l2*ncls+icl2]*=beams;
       }
-    }
-  } // end omp for
-} // end omp parallel
+    } //end omp for
+  } //end omp parallel
+}
 
 void nmt_bin_mcm(nmt_binning_scheme *bin,
 		 int ncls,
@@ -177,49 +180,53 @@ void nmt_bin_mcm(nmt_binning_scheme *bin,
 		 flouble *beam1,
 		 flouble *beam2)
 {
-  memset(mcm_out,0,
-	 ncls*ncls*bin->n_bands*bin->n_bands*sizeof(flouble));
+  int nout=ncls*bin->n_bands;
+  memset(mcm_out,0,((long)nout)*nout*sizeof(flouble));
+
+  if(norm_type!=0) { //FKP normalisation
+    long ii;
+    for(ii=0;ii<nout;ii++)
+      mcm_out[ii*(nout+1)]=w2;
+    return;
+  }
+
+  //Usual normalisation
 #pragma omp parallel default(none)		\
-  shared(bin,ncls,mcm_in,mcm_out)		\
-  shared(norm_type,w2,beam1,beam2)
+  shared(bin,ncls,mcm_in,mcm_out,nout)		\
+  shared(beam1,beam2)
   {
-    int icl_a,icl_b,ib2,ib3,l2,l3,i2,i3,sig;
-    int nls=bin->ell_max+1;
+    int irow;
+    flouble *row=my_malloc(((long)ncls)*(bin->ell_max+1)*sizeof(flouble));
 
 #pragma omp for schedule(dynamic)
-    for(ib2=0;ib2<bin->n_bands;ib2++) {
+    for(irow=0;irow<nout;irow++) {
+      int ib3,i3,icl;
+      bin_mcm_row(bin,ncls,mcm_in,irow/ncls,irow%ncls,row);
       for(ib3=0;ib3<bin->n_bands;ib3++) {
-	for(icl_a=0;icl_a<ncls;icl_a++) {
-	  for(icl_b=0;icl_b<ncls;icl_b++) {
-	    double coupling_b=0;
-	    if(norm_type==0) { //Usual normalisation
-	      for(i2=0;i2<bin->nell_list[ib2];i2++) {
-		l2=bin->ell_list[ib2][i2];
-		for(i3=0;i3<bin->nell_list[ib3];i3++) {
-		  l3=bin->ell_list[ib3][i3];
-		  coupling_b+=mcm_in[((l2*ncls+icl_a)*nls+l3)*ncls+icl_b]*
-		    beam1[l3]*beam2[l3]*bin->w_list[ib2][i2]*bin->f_ell[ib2][i2]/bin->f_ell[ib3][i3];
-		}
-	      }
-	    }
-	    else { //FKP normalisation
-	      if((ncls*ib2+icl_a) == (ncls*ib3+icl_b))
-		coupling_b=w2;
-	    }
-	    mcm_out[((ib2*ncls+icl_a)*bin->n_bands+ib3)*ncls+icl_b]=coupling_b;
-	  }
+	flouble *out=&(mcm_out[((long)irow)*nout+ib3*ncls]);
+	for(i3=0;i3<bin->nell_list[ib3];i3++) {
+	  int l3=bin->ell_list[ib3][i3];
+	  flouble bf=beam1[l3]*beam2[l3]/bin->f_ell[ib3][i3];
+	  for(icl=0;icl<ncls;icl++)
+	    out[icl]+=row[l3*ncls+icl]*bf;
 	}
       }
-    }
-  } // end omp parallel
-} // end omp for
+    } //end omp for
+    free(row);
+  } //end omp parallel
+}
+
+// Minimum size of the arrays for which it's worth starting several threads. Starting them for
+// small arrays also slows down any subsequent multi-threaded linear algebra.
+#define NMT_BIN_MIN_PARALLEL 100000
 
 void nmt_bin_cls(nmt_binning_scheme *bin,int ncls,flouble *cls_in,flouble *cls_out)
 {
   memset(cls_out,0,ncls*bin->n_bands*sizeof(flouble));
 
 #pragma omp parallel default(none) \
-  shared(bin,ncls,cls_in,cls_out)
+  shared(bin,ncls,cls_in,cls_out) \
+  if(((long)ncls)*(bin->ell_max+1)>NMT_BIN_MIN_PARALLEL)
   {
     int ib;
 
@@ -246,7 +253,8 @@ void nmt_unbin_cls(nmt_binning_scheme *bin,int ncls,flouble *cls_in,flouble *cls
   memset(cls_out,0,ncls*(bin->ell_max+1)*sizeof(flouble));
 
 #pragma omp parallel default(none)		\
-  shared(bin,ncls,cls_in,cls_out)
+  shared(bin,ncls,cls_in,cls_out)		\
+  if(((long)ncls)*(bin->ell_max+1)>NMT_BIN_MIN_PARALLEL)
   {
     int icl;
     int nls=bin->ell_max+1;
@@ -269,7 +277,7 @@ void nmt_unbin_cls(nmt_binning_scheme *bin,int ncls,flouble *cls_in,flouble *cls
 void nmt_ell_eff(nmt_binning_scheme *bin,flouble *larr)
 {
 #pragma omp parallel default(none) \
-  shared(bin,larr)
+  shared(bin,larr) if(bin->ell_max>NMT_BIN_MIN_PARALLEL)
   {
     int ib;
 

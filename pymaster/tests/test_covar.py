@@ -279,3 +279,63 @@ def test_covar_deprecated():
                                 [CT.cltt, CT.cltt],
                                 [CT.cltt], CT.w)
     assert np.all((covar1 == covar2).flatten())
+
+
+@pytest.mark.parametrize('spins', [(0, 0, 0, 0), (0, 2, 2, 2), (2, 2, 0, 2),
+                                   (2, 2, 2, 2)])
+def test_gaussian_covariance_direct_sum(spins):
+    # Compare the covariance of binned power spectra with the
+    # one for all multipoles
+    nside = 16
+    lmax = 3*nside-1
+    rng = np.random.default_rng(1234)
+    th, ph = hp.pix2ang(nside, np.arange(hp.nside2npix(nside)))
+    masks = [np.clip(1.5+0.1*i*np.sin(ph)-th, 0, 1) for i in range(4)]
+    fs = [nmt.NmtField(m, None, spin=s) for m, s in zip(masks, spins)]
+    ells = np.arange(2, lmax-2)
+    b = nmt.NmtBin(bpws=(ells-2)//5, ells=ells, lmax=lmax,
+                   weights=2*ells+1., f_ell=ells*(ells+1.))
+    wa = nmt.NmtWorkspace.from_fields(fs[0], fs[1], b)
+    wb = nmt.NmtWorkspace.from_fields(fs[2], fs[3], b)
+    cw = nmt.NmtCovarianceWorkspace.from_fields(*fs)
+    cls = [rng.uniform(size=(fs[i].nmaps*fs[j].nmaps, lmax+1))
+           for i, j in [(0, 2), (0, 3), (1, 2), (1, 3)]]
+
+    covar_l = cw.gaussian_covariance(*cls, wa, wb, coupled=True)
+    # These can be calculated directly for scalar fields
+    if spins == (0, 0, 0, 0):
+        c02, c03, c12, c13 = [c[0] for c in cls]
+        c1 = np.outer(c02, c13)
+        c2 = np.outer(c03, c12)
+        assert np.allclose(covar_l, 0.5*((c1+c1.T)*cw.xiSS[0]['00'] +
+                                         (c2+c2.T)*cw.xiSS[1]['00']),
+                           rtol=1E-12, atol=0)
+
+    covar = covar_l.reshape([lmax+1, wa.ncls, lmax+1, wb.ncls])
+    bm = np.array([b.bin_cell(row) for row in np.eye(lmax+1)])
+    covar = np.einsum('ij,iakb,kl->jalb', bm, covar, bm)
+    covar = covar.reshape([wa.ncls*wa.nbands, wb.ncls*wb.nbands])
+    covar = (np.linalg.inv(wa.mcm_binned) @ covar @
+             np.linalg.inv(wb.mcm_binned).T)
+    covar2 = cw.gaussian_covariance(*cls, wa, wb)
+    assert np.amax(np.abs(covar-covar2)) < 1E-10*np.amax(np.abs(covar))
+
+
+def test_covar_repeated_masks():
+    # Products of the same masks are only transformed once
+    nside = 16
+    th, ph = hp.pix2ang(nside, np.arange(hp.nside2npix(nside)))
+    m1 = np.clip(1.5-th, 0, 1)
+    m2 = np.clip(1.7+0.2*np.sin(ph)-th, 0, 1)
+    f1, f1b, f2 = [nmt.NmtField(m, None, spin=0) for m in [m1, m1, m2]]
+    # Slightly different from m1
+    f1c = nmt.NmtField(m1*(1+1E-14*(th < 1)), None, spin=0)
+    for (a, b, c, d), (e, f, g, h) in [
+            ((f1, f1, f1, f1), (f1, f1b, f1c, f1c)),
+            ((f1, f2, f1b, f2), (f1, f2, f1c, f2)),
+            ((f1, f2, f2, f1b), (f1, f2, f2, f1c))]:
+        cw = nmt.NmtCovarianceWorkspace.from_fields(a, b, c, d)
+        cw2 = nmt.NmtCovarianceWorkspace.from_fields(e, f, g, h)
+        for i in range(2):
+            assert np.allclose(cw.xiSS[i]['00'], cw2.xiSS[i]['00'],
+                               rtol=1E-10, atol=1E-17)

@@ -1157,9 +1157,6 @@ def deprojection_bias(f1, f2, cl_guess, n_iter=None):
 
     # Compute ff part
     if f1.n_temp > 0:
-        pcl_ff = np.zeros((f1.n_temp, f1.n_temp,
-                           f1.nmaps, f2.nmaps,
-                           f1.ainfo.lmax+1))
         for ij, tj in enumerate(f1.temp):
             # SHT(v*fj)
             ftild_j = ut.map2alm(tj*f1.mask[None, :], f1.spin,
@@ -1175,23 +1172,14 @@ def deprojection_bias(f1, f2, cl_guess, n_iter=None):
                                  f2.ainfo)
             # SHT[w*SHT^-1[C^ba*SHT[v*fj]]]
             ftild_j = purify_if_needed(f2, ftild_j)
-            for ii, f_i in enumerate(f1.alm_temp):
-                clij = np.array([[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                                  for a2 in ftild_j]
-                                 for a1 in f_i])
-                pcl_ff[ii, ij, :, :, :] = clij
-        clb -= np.einsum('ij,ijklm', f1.iM, pcl_ff)
+            # Sum_i iM_ij PCL[f_i, ftild_j]
+            f_i = ut._combine_alms(f1.iM[:, ij], f1.alm_temp)
+            clb -= ut._alm2cl_all(f_i, ftild_j, f1.ainfo.lmax)
 
     # Compute gg part and fg part
     if f2.n_temp > 0:
-        pcl_gg = np.zeros((f2.n_temp, f2.n_temp,
-                           f1.nmaps, f2.nmaps,
-                           f1.ainfo.lmax+1))
         if f1.n_temp > 0:
             prod_fg = np.zeros((f1.n_temp, f2.n_temp))
-            pcl_fg = np.zeros((f1.n_temp, f2.n_temp,
-                               f1.nmaps, f2.nmaps,
-                               f1.ainfo.lmax+1))
 
         for ij, tj in enumerate(f2.temp):
             # SHT(w*gj)
@@ -1208,30 +1196,22 @@ def deprojection_bias(f1, f2, cl_guess, n_iter=None):
                                  f1.ainfo)
             if f1.n_temp > 0:
                 # Int[f^i*v*SHT^-1[C^ab*SHT[w*gj]]]
-                for ii, ti in enumerate(f1.temp):
-                    prod_fg[ii, ij] = f1.minfo.si.dot_map(
-                        ti, gtild_j*f1.mask[None, :])
+                prod_fg[:, ij] = f1.minfo.si.dot_maps(
+                    [gtild_j*f1.mask[None, :]], f1.temp)[0]
 
             # SHT[v*SHT^-1[C^ab*SHT[w*gj]]]
             gtild_j = purify_if_needed(f1, gtild_j)
 
-            # PCL[g_i, gtild_j]
-            for ii, g_i in enumerate(f2.alm_temp):
-                clij = np.array([[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                                  for a2 in g_i]
-                                 for a1 in gtild_j])
-                pcl_gg[ii, ij, :, :, :] = clij
+            # Sum_i iM_ij PCL[g_i, gtild_j]
+            g_i = ut._combine_alms(f2.iM[:, ij], f2.alm_temp)
+            clb -= ut._alm2cl_all(gtild_j, g_i, f1.ainfo.lmax)
 
-        clb -= np.einsum('ij,ijklm', f2.iM, pcl_gg)
         if f1.n_temp > 0:
-            # PCL[f_i, g_j]
-            pcl_fg = np.array([[[[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                                  for a2 in gj]
-                                 for a1 in fi]
-                                for gj in f2.alm_temp]
-                               for fi in f1.alm_temp])
-            clb += np.einsum('ij,rs,jr,isklm',
-                             f1.iM, f2.iM, prod_fg, pcl_fg)
+            # Sum_ij coeff_ij PCL[f_i, g_j]
+            coeff = f1.iM @ prod_fg @ f2.iM
+            for ij, g_j in enumerate(f2.alm_temp):
+                f_i = ut._combine_alms(coeff[:, ij], f1.alm_temp)
+                clb += ut._alm2cl_all(f_i, g_j, f1.ainfo.lmax)
     return clb.reshape(pcl_shape)
 
 
@@ -1272,32 +1252,24 @@ def uncorr_noise_deprojection_bias(f1, map_var, n_iter=None):
     clb = np.zeros((f1.nmaps, f1.nmaps, f1.ainfo.lmax+1))
 
     # First term in Eq. 39 of the NaMaster paper
-    pcl_ff = np.zeros((f1.n_temp, f1.n_temp,
-                       f1.nmaps, f1.nmaps,
-                       f1.ainfo.lmax+1))
     for j, fj in enumerate(f1.temp):
         # SHT(v^2 sig^2 f_j)
         fj_v_s = ut.map2alm(fj*(f1.mask**2*sig2)[None, :], f1.spin,
                             f1.minfo, f1.ainfo, n_iter=n_iter)
-        for i, fi in enumerate(f1.alm_temp):
-            cl = np.array([[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                            for a1 in fi]
-                           for a2 in fj_v_s])
-            pcl_ff[i, j, :, :, :] = cl
-    clb -= 2*np.einsum('ij,ijklm', f1.iM, pcl_ff)
+        # Sum_i iM_ij PCL[f_i, SHT(v^2 sig^2 f_j)]
+        fi = ut._combine_alms(f1.iM[:, j], f1.alm_temp)
+        clb -= 2*ut._alm2cl_all(fj_v_s, fi, f1.ainfo.lmax)
 
     # Second term in Eq. 39 of the namaster paper
-    # PCL(fi, fs)
-    pcl_ff = np.array([[[[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                          for a2 in fs]
-                         for a1 in fi]
-                        for fs in f1.alm_temp]
-                       for fi in f1.alm_temp])
     # Int[fj * fr * v^2 * sig^2]
-    prod_ff = np.array([[
-        f1.minfo.si.dot_map(fj, fr*(f1.mask**2*sig2)[None, :])
-        for fr in f1.temp] for fj in f1.temp])
-    clb += np.einsum('ij,rs,jr,isklm', f1.iM, f1.iM, prod_ff, pcl_ff)
+    prod_ff = np.array([
+        f1.minfo.si.dot_maps([fj*(f1.mask**2*sig2)[None, :]], f1.temp)[0]
+        for fj in f1.temp])
+    # Sum_is coeff_is PCL(fi, fs)
+    coeff = f1.iM @ prod_ff @ f1.iM
+    for s, fs in enumerate(f1.alm_temp):
+        fi = ut._combine_alms(coeff[:, s], f1.alm_temp)
+        clb += ut._alm2cl_all(fi, fs, f1.ainfo.lmax)
 
     return clb.reshape(pcl_shape)
 

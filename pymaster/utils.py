@@ -245,6 +245,15 @@ class _SHTInfo(object):
     def dot_map(self, m1, m2):
         return self.map_integral(m1*m2)
 
+    def dot_maps(self, ms1, ms2):
+        """ Matrix of integrals of all products between two sets of maps
+        with shapes ``(n1, nmaps, npix)`` and ``(n2, nmaps, npix)``.
+        """
+        n2 = len(ms2)
+        return np.array([np.dot(ms2.reshape([n2, -1]),
+                                self.times_weight(m).reshape(-1))
+                         for m in ms1])
+
 
 class NmtMapInfo(object):
     """
@@ -819,6 +828,13 @@ def _alm2map_ducc0(alm, spin, sht_info, alm_info):
 
 def _map2alm_ducc0(map, spin, sht_info, alm_info):
     kwargs = _ducc_kwargs(spin, sht_info, alm_info)
+    # Skip rings where the map is zero (e.g. for small survey footprints)
+    used = np.logical_or.reduceat(np.any(map != 0, axis=0),
+                                  sht_info.offsets.astype(np.int64))
+    if not np.all(used):
+        used[0] = True  # There must be at least one ring
+        for k in ['theta', 'nphi', 'phi0', 'ringstart']:
+            kwargs[k] = kwargs[k][used]
     alm = ducc0.sht.experimental.adjoint_synthesis(
         map=sht_info.times_weight(map), **kwargs)
     return alm
@@ -868,6 +884,27 @@ def _catalog2alm_ducc0(values, positions, spin, lmax):
                                               epsilon=1E-5,
                                               nthreads=0)
     return alm
+
+
+def _combine_alms(coeffs, alms):
+    """ Linear combination of a set of alms with real coefficients.
+
+    Args:
+        coeffs (`array`): 1D array with ``n`` coefficients.
+        alms (`array`): Array with shape ``(n, nmaps, nalm)``.
+    """
+    # Treated as real arrays to avoid a complex product
+    a = np.ascontiguousarray(alms, dtype=np.complex128)
+    c = np.dot(coeffs, a.reshape([len(a), -1]).view(np.float64))
+    return c.view(np.complex128).reshape(a.shape[1:])
+
+
+def _alm2cl_all(alms1, alms2, lmax):
+    """ All power spectra between two sets of alms, with shape
+    ``(len(alms1), len(alms2), lmax+1)``.
+    """
+    return np.array([[hp.alm2cl(a1, a2, lmax=lmax) for a2 in alms2]
+                     for a1 in alms1])
 
 
 def map2alm(map, spin, map_info, alm_info, *, n_iter):

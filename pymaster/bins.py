@@ -379,15 +379,16 @@ class NmtBin(object):
         nls = self.lmax+1
         ncls = nelem // nls
         nbands = self.get_n_bands()
+        mcm_in = np.ascontiguousarray(mcm_in, dtype=np.float64).reshape(-1)
         if oneside:
             mcm_binned = lib.bin_mcmat_oneside(
-                self.bin, ncls, mcm_in.flatten().astype(np.float64),
+                self.bin, ncls, mcm_in,
                 beam1.astype(np.float64), beam2.astype(np.float64),
                 int(ncls**2*nls*nbands))
             mcm_binned = np.reshape(mcm_binned, [nbands*ncls, nls*ncls])
         else:
             mcm_binned = lib.bin_mcmat(self.bin, ncls,
-                                       mcm_in.flatten().astype(np.float64),
+                                       mcm_in,
                                        int(norm_type), w2,
                                        beam1.astype(np.float64),
                                        beam2.astype(np.float64),

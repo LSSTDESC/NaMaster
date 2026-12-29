@@ -2,6 +2,12 @@
 - Fast exact calculation of all curved-sky mode-coupling coefficients, scaling as lmax^2
 - Fixed mode-coupling coefficients of spin-s fields (s different from 0 or 2) with purified spin-2 ones when the latter is the second field
 - The mask power spectrum can be shorter than lmax
+- Much faster Gaussian covariances (`NmtCovarianceWorkspace.gaussian_covariance`), using less memory
+- Flat-sky mode-coupling matrices and covariance coupling coefficients calculated with FFTs rather than sums over all pairs of pixels
+- Faster mask apodization. This also fixes pixels near the poles missed by the "Smooth" apodization, and errors for some apodization scales close to the pixel size
+- Faster contaminant deprojection with many templates
+- Faster binning of mode-coupling matrices
+- SHTs skip rings where the map is zero
 
 # v3.0
 - Implemented covariances for catalog-based fields (#247)

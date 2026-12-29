@@ -1,3 +1,4 @@
+import healpy as hp
 import numpy as np
 import pytest
 import pymaster as nmt
@@ -106,3 +107,21 @@ def test_ducc_catalog2alm():
 
     assert np.all(np.absolute(alm_cat_0[0] - alm_in[0]) < 1E-4)
     assert np.all(np.absolute(alm_cat_2[:2] - alm_in[1:3]) < 1E-4)
+
+
+@pytest.mark.parametrize('spin', [0, 2])
+def test_map2alm_empty_rings(spin):
+    # Rings where the map is zero are skipped
+    nside = 32
+    npix = hp.nside2npix(nside)
+    th, _ = hp.pix2ang(nside, np.arange(npix))
+    minfo = nmt.NmtMapInfo(None, [npix])
+    ainfo = nmt.NmtAlmInfo(3*nside-1)
+    mp = np.random.default_rng(1).normal(size=(2 if spin else 1, npix))
+    # Sum of two maps with different empty rings
+    alm = nmt.utils.map2alm(mp, spin, minfo, ainfo, n_iter=0)
+    alm2 = sum(nmt.utils.map2alm(mp*sel, spin, minfo, ainfo, n_iter=0)
+               for sel in [th < 1, (th >= 1) & (th < 2), th >= 2])
+    assert np.amax(np.abs(alm-alm2)) < 1E-12*np.amax(np.abs(alm))
+    alm = nmt.utils.map2alm(mp*0, spin, minfo, ainfo, n_iter=0)
+    assert np.all(alm == 0)
