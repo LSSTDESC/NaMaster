@@ -2,7 +2,7 @@
 #include "utils.h"
 
 // Distance (in pixels) from each pixel to the closest masked pixel in the same row. Values are
-// larger than nx if there aren't any.
+// larger than nx if there aren't any (real distances are smaller than nx).
 static int *get_row_distances(nmt_flatsky_info *fs,flouble *mask)
 {
   int iy;
@@ -76,7 +76,7 @@ static void apodize_mask_CX(nmt_flatsky_info *fs,flouble *mask_in,flouble *mask_
 	    if(iy+iyy-ny_patch<0) continue;
 	    if(iy+iyy-ny_patch>=fs->ny) break;
 	    idx=row_dist[ix+fs->nx*(iy+iyy-ny_patch)];
-	    if((idx<=nx_patch) && (rarr[iyy][nx_patch+idx]<rmin))
+	    if((idx<fs->nx) && (idx<=nx_patch) && (rarr[iyy][nx_patch+idx]<rmin))
 	      rmin=rarr[iyy][nx_patch+idx];
 	  }
 	  if(rmin<x_thr) {
@@ -144,7 +144,7 @@ static void apodize_mask_smooth(nmt_flatsky_info *fs,flouble *mask_in,flouble *m
 	  if(iy+iyy-ny_patch<0) continue;
 	  if(iy+iyy-ny_patch>=fs->ny) break;
 	  idx=row_dist[ix+fs->nx*(iy+iyy-ny_patch)];
-	  if((idx<=nx_patch) && (rarr[iyy][nx_patch+idx]<=x_thr)) {
+	  if((idx<fs->nx) && (idx<=nx_patch) && (rarr[iyy][nx_patch+idx]<=x_thr)) {
 	    mask_dum[index]=0;
 	    break;
 	  }

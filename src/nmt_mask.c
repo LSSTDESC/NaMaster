@@ -317,8 +317,15 @@ static void apodize_mask_smooth_binary(long nside,flouble *mask_in,flouble *mask
   int lenlist0=(int)(4*npix*(1-cos(2.5*aporad)));
   if(lenlist0 < 2)
     report_error(NMT_ERROR_APO,"Your apodization scale is too small for this pixel size\n");
-  if(2.5*aporad>M_PI)
-    report_error(NMT_ERROR_APO,"Your apodization scale is too large\n");
+  if(2.5*aporad>M_PI) {
+    for(ip=0;ip<npix;ip++) {
+      if(mask_in[ip]<=0)
+	report_error(NMT_ERROR_APO,"Your apodization scale is too large\n");
+    }
+    //No masked pixels
+    memcpy(mask_out,mask_in,npix*sizeof(flouble));
+    return;
+  }
 
   char *in_disc=get_discs(nside,mask_in,2.5*aporad);
 #pragma omp parallel for

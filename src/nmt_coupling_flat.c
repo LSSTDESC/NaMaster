@@ -10,6 +10,9 @@
  * sin(s_i*(phi_1-phi_2)) or, for purified fields, (k2/k1)^2. Each T_i is a sum of products of
  * a function of k1 and a function of k2. For each b1, the sum over k1 is therefore a
  * convolution that can be done with FFTs, instead of summing over all pairs of pixels.
+ *
+ * The rounding errors of the FFTs are relative to the largest elements. For purified fields they
+ * are also multiplied by (k2/k1)^2 for each field, so tiny elements with k2>>k1 aren't accurate.
  */
 
 #ifdef _SPREC
