@@ -10256,58 +10256,6 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_master_calculator_lfac_set(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
-  PyObject *resultobj = 0;
-  nmt_master_calculator *arg1 = (nmt_master_calculator *) 0 ;
-  double *arg2 = (double *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  void *argp2 = 0 ;
-  int res2 = 0 ;
-  PyObject *swig_obj[2] ;
-  
-  if (!SWIG_Python_UnpackTuple(args, "master_calculator_lfac_set", 2, 2, swig_obj)) SWIG_fail;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1,SWIGTYPE_p_nmt_master_calculator, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "master_calculator_lfac_set" "', argument " "1"" of type '" "nmt_master_calculator *""'"); 
-  }
-  arg1 = (nmt_master_calculator *)(argp1);
-  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2,SWIGTYPE_p_double, SWIG_POINTER_DISOWN |  0 );
-  if (!SWIG_IsOK(res2)) {
-    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "master_calculator_lfac_set" "', argument " "2"" of type '" "double *""'"); 
-  }
-  arg2 = (double *)(argp2);
-  if (arg1) (arg1)->lfac = arg2;
-  resultobj = SWIG_Py_Void();
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_master_calculator_lfac_get(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
-  PyObject *resultobj = 0;
-  nmt_master_calculator *arg1 = (nmt_master_calculator *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  PyObject *swig_obj[1] ;
-  double *result = 0 ;
-  
-  if (!args) SWIG_fail;
-  swig_obj[0] = args;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1,SWIGTYPE_p_nmt_master_calculator, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "master_calculator_lfac_get" "', argument " "1"" of type '" "nmt_master_calculator *""'"); 
-  }
-  arg1 = (nmt_master_calculator *)(argp1);
-  result = (double *) ((arg1)->lfac);
-  resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_double, 0 |  0 );
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
 SWIGINTERN PyObject *_wrap_master_calculator_pure_any_set(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
   PyObject *resultobj = 0;
   nmt_master_calculator *arg1 = (nmt_master_calculator *) 0 ;
@@ -16508,8 +16456,6 @@ static PyMethodDef SwigMethods[] = {
 	 { "master_calculator_xi_pp_get", _wrap_master_calculator_xi_pp_get, METH_O, NULL},
 	 { "master_calculator_xi_mm_set", _wrap_master_calculator_xi_mm_set, METH_VARARGS, NULL},
 	 { "master_calculator_xi_mm_get", _wrap_master_calculator_xi_mm_get, METH_O, NULL},
-	 { "master_calculator_lfac_set", _wrap_master_calculator_lfac_set, METH_VARARGS, NULL},
-	 { "master_calculator_lfac_get", _wrap_master_calculator_lfac_get, METH_O, NULL},
 	 { "master_calculator_pure_any_set", _wrap_master_calculator_pure_any_set, METH_VARARGS, NULL},
 	 { "master_calculator_pure_any_get", _wrap_master_calculator_pure_any_get, METH_O, NULL},
 	 { "master_calculator_npure_0s_set", _wrap_master_calculator_npure_0s_set, METH_VARARGS, NULL},

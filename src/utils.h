@@ -104,27 +104,45 @@ int drc3jj(int il2,int il3,int im2, int im3,int *l1min_out,
 	   int *l1max_out,double *thrcof,int size);
 
 /**
- * @brief Wigner 3-j symbols
+ * @brief Definition of a mode-coupling matrix
  *
- * Returns all non-zero wigner-3j symbols with m=0
+ * This is of the form
  * \f[
+ *    M_{\ell\ell'}=\sum_L W_L
  *    \left(
  *    \begin{array}{ccc}
- *      \ell_1 & \ell_2 & \ell_3 \\
- *      0      & 0      & 0
+ *      \ell & \ell' & L \\
+ *      n_1  & -s_1  & s_1-n_1
  *     \end{array}
- *     \right),
+ *     \right)
+ *    \left(
+ *    \begin{array}{ccc}
+ *      \ell & \ell' & L \\
+ *      n_2  & -s_2  & s_2-n_2
+ *     \end{array}
+ *     \right).
  * \f]
- * for
- * @param il2 =\f$\ell_2\f$
- * @param il3 =\f$\ell_3\f$
- * @param l1min_out Minimum value of \f$\ell_1\f$ allowed by selection rules (output).
- * @param l1max_out Maximum value of \f$\ell_1\f$ allowed by selection rules (output).
- * @param thrcof Output array that will contain the values of the wigner-3j symbols for \p l1min_out \f$\leq\ell_1\leq\f$ \p l1max_out.
- * @param size Number of elements allocated for thrcof.
  */
-int drc3jj_000(int il2,int il3,int *l1min_out,int *l1max_out,
-	       double *lfac,double *thrcof,int size);
+typedef struct {
+  int n1; //!< Spin \f$n_1\f$
+  int n2; //!< Spin \f$n_2\f$
+  int s1; //!< Spin \f$s_1\f$
+  int s2; //!< Spin \f$s_2\f$
+  int nmask; //!< Number of different \f$W_L\f$
+  flouble **wl; //!< Values of \f$W_L\f$ for each mask
+  flouble ***xi_even; //!< Output for the terms with even \f$\ell+\ell'+L\f$, as [mask][l][l']. NULL if not needed.
+  flouble ***xi_odd; //!< Output for the terms with odd \f$\ell+\ell'+L\f$, as [mask][l][l']. NULL if not needed.
+} nmt_coupling_def;
+
+/**
+ * @brief Computes a set of mode-coupling matrices exactly.
+ *
+ * @param lmax Maximum \f$\ell\f$ and \f$\ell'\f$.
+ * @param lmax_mask Maximum \f$L\f$.
+ * @param ndef Number of matrices in \p defs.
+ * @param defs Matrices to compute. The output arrays must be initialised to zero.
+ */
+void nmt_compute_couplings(int lmax,int lmax_mask,int ndef,nmt_coupling_def *defs);
 
 /**
  * @brief Moore-Penrose pseudo-inverse.

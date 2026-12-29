@@ -29,240 +29,76 @@ static int lend_toeplitz(int l2, int l_toeplitz, int l_exact, int dl_band, int l
   return fmin(l_end, lmax);
 }
 
-static void populate_toeplitz(nmt_master_calculator *c, flouble **pcl_masks, int lt)
+// Replaces the elements of an exact symmetric matrix not covered by lend_toeplitz with the
+// Toeplitz approximation of Louis et al. 2020 (arXiv:2010.14344).
+static void apply_toeplitz(int lmax, flouble **mat, int l_toeplitz, int l_exact, int dl_band)
 {
-  int ic,l2;
-  double ***tplz_00, ***tplz_0s, ***tplz_pp, ***tplz_mm;
-  if(c->has_00) {
-    tplz_00=my_malloc(c->npcl*sizeof(flouble **));
-    for(ic=0;ic<c->npcl;ic++) {
-      tplz_00[ic]=my_malloc(2*sizeof(flouble *));
-      tplz_00[ic][0]=my_calloc((c->lmax+1),sizeof(flouble));
-      tplz_00[ic][1]=my_calloc((c->lmax+1),sizeof(flouble));
-    }
-  }
-  if(c->has_0s) {
-    tplz_0s=my_malloc(c->npcl*sizeof(flouble **));
-    for(ic=0;ic<c->npcl;ic++) {
-      tplz_0s[ic]=my_malloc(2*sizeof(flouble *));
-      tplz_0s[ic][0]=my_calloc((c->lmax+1),sizeof(flouble));
-      tplz_0s[ic][1]=my_calloc((c->lmax+1),sizeof(flouble));
-    }
-  }
-  if(c->has_ss) {
-    tplz_pp=my_malloc(c->npcl*sizeof(flouble **));
-    tplz_mm=my_malloc(c->npcl*sizeof(flouble **));
-    for(ic=0;ic<c->npcl;ic++) {
-      tplz_pp[ic]=my_malloc(2*sizeof(flouble *));
-      tplz_pp[ic][0]=my_calloc((c->lmax+1),sizeof(flouble));
-      tplz_pp[ic][1]=my_calloc((c->lmax+1),sizeof(flouble));
-      tplz_mm[ic]=my_malloc(2*sizeof(flouble *));
-      tplz_mm[ic][0]=my_calloc((c->lmax+1),sizeof(flouble));
-      tplz_mm[ic][1]=my_calloc((c->lmax+1),sizeof(flouble));
-    }
-  }
+  int l2,l3;
+  double *diag=my_malloc((lmax+1)*sizeof(double));
+  double *col=my_malloc((lmax+1)*sizeof(double));
 
-  int lstart=0;
-  int max_spin=NMT_MAX(c->s1, c->s2);
-  int has_ss2=(c->s1!=0) && (c->s2!=0) && (c->s1!=c->s2);
-  if(!(c->has_00))
-    lstart=max_spin;
+  //Take absolute value of the diagonal to avoid sqrt(-1) later
+  for(l2=0;l2<=lmax;l2++)
+    diag[l2]=fabs(mat[l2][l2]);
 
-#pragma omp parallel default(none)              \
-  shared(c, lstart, pcl_masks, lt, has_ss2)     \
-  shared(tplz_00,tplz_0s,tplz_pp,tplz_mm)
-  {
-    int il3,ll2,icc;
-    int l3_list[2];
-    double *wigner_00=NULL,*wigner_ss1=NULL,*wigner_ss2=NULL;
-    if(c->has_00 || c->has_0s)
-      wigner_00=my_malloc(2*(c->lmax_mask+1)*sizeof(double));
-    if(c->has_0s || c->has_ss)
-      wigner_ss1=my_malloc(2*(c->lmax_mask+1)*sizeof(double));
-    if(has_ss2)
-      wigner_ss2=my_malloc(2*(c->lmax_mask+1)*sizeof(double));
+  //Compute column correlation coefficient
+  for(l2=0;l2<=lmax;l2++) {
+    if((diag[l2]>0) && (diag[l_toeplitz]>0))
+      col[l2]=mat[l2][l_toeplitz]/sqrt(diag[l2]*diag[l_toeplitz]);
     else
-      wigner_ss2=wigner_ss1;
-
-    l3_list[0]=0;
-    l3_list[1]=lt;
-
-#pragma omp for schedule(dynamic)
-    for(ll2=lstart;ll2<=c->lmax;ll2++) {
-      l3_list[0]=ll2;  //Diagonal first, then column
-      for(il3=0;il3<2;il3++) {
-        int ll3=l3_list[il3];
-        int l1,lmin_here,lmax_here;
-	int lmin_00=0,lmax_00=2*(c->lmax_mask+1)+1;
-	int lmin_ss1=0,lmax_ss1=2*(c->lmax_mask+1)+1;
-	int lmin_ss2=0,lmax_ss2=2*(c->lmax_mask+1)+1;
-        lmin_here=abs(ll2-ll3);
-        lmax_here=ll2+ll3;
-
-	if(c->has_00 || c->has_0s)
-	  drc3jj_000(ll2,ll3,&lmin_00,&lmax_00,c->lfac,wigner_00,2*(c->lmax_mask+1));
-	if(c->has_0s || c->has_ss)
-	  drc3jj(ll2,ll3,c->s1,-c->s1,&lmin_ss1,&lmax_ss1,wigner_ss1,2*(c->lmax_mask+1));
-        if(has_ss2)
-          drc3jj(ll2,ll3,c->s2,-c->s2,&lmin_ss2,&lmax_ss2,wigner_ss2,2*(c->lmax_mask+1));
-        else {
-          lmin_ss2=lmin_ss1;
-          lmax_ss2=lmax_ss1;
-        }
-
-	for(l1=lmin_here;l1<=lmax_here;l1++) {
-          if(l1<=c->lmax_mask) {
-            flouble wfac;
-            flouble w00=0,wss1=0,wss2=0;
-            int j00=l1-lmin_00;
-            int jss1=l1-lmin_ss1;
-            int jss2=l1-lmin_ss2;
-            if(c->has_00 || c->has_0s)
-              w00=j00 < 0 ? 0 : wigner_00[j00];
-            if(c->has_ss || c->has_0s) {
-              wss1=jss1 < 0 ? 0 : wigner_ss1[jss1];
-              wss2=jss2 < 0 ? 0 : wigner_ss2[jss2];
-            }
-
-            for(icc=0;icc<c->npcl;icc++) {
-              double *pcl=pcl_masks[icc];
-              if(c->has_00) {
-                wfac=pcl[l1]*w00*w00;
-                tplz_00[icc][il3][ll2]+=wfac;
-              }
-              if(c->has_0s) {
-                wfac=pcl[l1]*wss1*w00;
-                tplz_0s[icc][il3][ll2]+=wfac;
-              }
-              if(c->has_ss) {
-                int suml=l1+ll2+ll3;
-                wfac=pcl[l1]*wss1*wss2;
-
-                if(suml & 1) //Odd sum
-                  tplz_mm[icc][il3][ll2]+=wfac;
-                else
-                  tplz_pp[icc][il3][ll2]+=wfac;
-              }
-            }
-          }
-        }
-      }
-    } //end omp for
-    free(wigner_00);
-    free(wigner_ss1);
-    if(has_ss2)
-      free(wigner_ss2);
-  } //end omp parallel
-
-  for(ic=0;ic<c->npcl;ic++) {
-    //Take absolute value of the diagonal to avoid sqrt(-1) later
-    for(l2=0;l2<=c->lmax;l2++) {
-      if(c->has_00)
-        tplz_00[ic][0][l2]=fabs(tplz_00[ic][0][l2]);
-      if(c->has_0s)
-        tplz_0s[ic][0][l2]=fabs(tplz_0s[ic][0][l2]);
-      if(c->has_ss) {
-        tplz_pp[ic][0][l2]=fabs(tplz_pp[ic][0][l2]);
-        tplz_mm[ic][0][l2]=fabs(tplz_mm[ic][0][l2]);
-      }
-    }
-
-    //Compute column correlation coefficient
-    for(l2=0;l2<=c->lmax;l2++) {
-      double d1,d2;
-      if(c->has_00) {
-        d1=tplz_00[ic][0][l2];
-        d2=tplz_00[ic][0][lt];
-        if((d1>0) && (d2>0))
-          tplz_00[ic][1][l2]=tplz_00[ic][1][l2]/sqrt(d1*d2);
-        else
-          tplz_00[ic][1][l2]=0;
-      }
-      if(c->has_0s) {
-        d1=tplz_0s[ic][0][l2];
-        d2=tplz_0s[ic][0][lt];
-        if((d1>0) && (d2>0))
-          tplz_0s[ic][1][l2]=tplz_0s[ic][1][l2]/sqrt(d1*d2);
-        else
-          tplz_0s[ic][1][l2]=0;
-      }
-      if(c->has_ss) {
-        d1=tplz_pp[ic][0][l2];
-        d2=tplz_pp[ic][0][lt];
-        if((d1>0) && (d2>0))
-          tplz_pp[ic][1][l2]=tplz_pp[ic][1][l2]/sqrt(d1*d2);
-        else
-          tplz_pp[ic][1][l2]=0;
-        d1=tplz_mm[ic][0][l2];
-        d2=tplz_mm[ic][0][lt];
-        if((d1>0) && (d2>0))
-          tplz_mm[ic][1][l2]=tplz_mm[ic][1][l2]/sqrt(d1*d2);
-        else
-          tplz_mm[ic][1][l2]=0;
-      }
-    }
-
-    //Populate matrices
-#pragma omp parallel default(none)                      \
-  shared(c, ic, lt, tplz_00, tplz_0s, tplz_pp, tplz_mm)
-    {
-      int ll2, ll3;
-
-#pragma omp for schedule(dynamic)
-      for(ll2=0;ll2<=c->lmax;ll2++) {
-        for(ll3=0;ll3<=ll2;ll3++) {
-          int il=toeplitz_wrap(ll2+lt-ll3,c->lmax+1);
-          if(c->has_00)
-            c->xi_00[ic][ll2][ll3]=tplz_00[ic][1][il]*sqrt(tplz_00[ic][0][ll2]*tplz_00[ic][0][ll3]);
-          if(c->has_0s)
-            c->xi_0s[ic][0][ll2][ll3]=tplz_0s[ic][1][il]*sqrt(tplz_0s[ic][0][ll2]*tplz_0s[ic][0][ll3]);
-          if(c->has_ss) {
-            c->xi_pp[ic][0][ll2][ll3]=tplz_pp[ic][1][il]*sqrt(tplz_pp[ic][0][ll2]*tplz_pp[ic][0][ll3]);
-            c->xi_mm[ic][0][ll2][ll3]=tplz_mm[ic][1][il]*sqrt(tplz_mm[ic][0][ll2]*tplz_mm[ic][0][ll3]);
-          }
-          if(ll3!=ll2) {
-            if(c->has_00)
-              c->xi_00[ic][ll3][ll2]=c->xi_00[ic][ll2][ll3];
-            if(c->has_0s)
-              c->xi_0s[ic][0][ll3][ll2]=c->xi_0s[ic][0][ll2][ll3];
-            if(c->has_ss) {
-              c->xi_pp[ic][0][ll3][ll2]=c->xi_pp[ic][0][ll2][ll3];
-              c->xi_mm[ic][0][ll3][ll2]=c->xi_mm[ic][0][ll2][ll3];
-            }
-          }
-        }
-      } //end omp for
-    } //end omp parallel
+      col[l2]=0;
   }
 
-  if(c->has_ss) {
-    for(ic=0;ic<c->npcl;ic++) {
-      free(tplz_pp[ic][0]);
-      free(tplz_pp[ic][1]);
-      free(tplz_pp[ic]);
-      free(tplz_mm[ic][0]);
-      free(tplz_mm[ic][1]);
-      free(tplz_mm[ic]);
+#pragma omp parallel for schedule(dynamic) private(l3)
+  for(l2=0;l2<=lmax;l2++) {
+    for(l3=lend_toeplitz(l2, l_toeplitz, l_exact, dl_band, lmax)+1;l3<=lmax;l3++) {
+      int il=toeplitz_wrap(l3+l_toeplitz-l2,lmax+1);
+      mat[l2][l3]=col[il]*sqrt(diag[l2]*diag[l3]);
+      mat[l3][l2]=mat[l2][l3];
     }
-    free(tplz_pp);
-    free(tplz_mm);
-  }
-  if(c->has_0s) {
-    for(ic=0;ic<c->npcl;ic++) {
-      free(tplz_0s[ic][0]);
-      free(tplz_0s[ic][1]);
-      free(tplz_0s[ic]);
+  } //end omp parallel for
+
+  // Fill out lower triangle
+  for(l2=lmax+l_exact-l_toeplitz;l2<=lmax;l2++) {
+    for(l3=l_exact;l3<=l2+l_toeplitz-lmax;l3++) {
+      double m=0;
+      int lx=l_exact+l2-l3;
+      if((diag[lx]>0) && (diag[l_exact]>0))
+        m=mat[lx][l_exact]*sqrt(diag[l2]*diag[l3]/(diag[lx]*diag[l_exact]));
+      mat[l2][l3]=m;
+      mat[l3][l2]=m;
     }
-    free(tplz_0s);
   }
-  if(c->has_00) {
-    for(ic=0;ic<c->npcl;ic++) {
-      free(tplz_00[ic][0]);
-      free(tplz_00[ic][1]);
-      free(tplz_00[ic]);
-    }
-    free(tplz_00);
-  }
+
+  free(diag);
+  free(col);
+}
+
+// Matrix elements for a purified field from those with spin-0 for the same field.
+//
+// The spin-2 3j symbol is replaced by the combination
+//   (l l' L; 2 -2 0) + 2*sqrt[L(L+1)/((l-1)(l+2))] (l l' L; 1 -2 1)
+//                    + sqrt[(L+2)!(l-2)!/((L-2)!(l+2)!)] (l l' L; 0 -2 2)
+// from the mask and its first and second derivatives. Integrating by parts, so that both derivatives act
+// on the l' harmonic function instead of the mask and the l one, this is the same as
+//   sqrt[(l'+2)!(l-2)!/((l'-2)!(l+2)!)] (l l' L; 0 0 0).
+// In particular, this vanishes for odd l+l'+L. Elements below lmin (>=2) are set to zero.
+static void purify(int lmin, int lmax, flouble **mat_in, flouble **mat_out)
+{
+  int l2,l3;
+  double *fac=my_malloc((lmax+1)*sizeof(double));
+
+  for(l2=0;l2<=lmax;l2++) // sqrt[(l+2)!/(l-2)!]
+    fac[l2] = l2<lmin ? 0 : sqrt((l2+2.)*(l2+1.)*l2*(l2-1.));
+
+#pragma omp parallel for private(l3)
+  for(l2=0;l2<=lmax;l2++) {
+    double ifac = l2<lmin ? 0 : 1./fac[l2];
+    for(l3=0;l3<=lmax;l3++)
+      mat_out[l2][l3]=mat_in[l2][l3]*fac[l3]*ifac;
+  } //end omp parallel for
+
+  free(fac);
 }
 
 nmt_master_calculator *nmt_compute_master_coefficients(int lmax, int lmax_mask,
@@ -353,252 +189,80 @@ nmt_master_calculator *nmt_compute_master_coefficients(int lmax, int lmax_mask,
     }
   }
 
-  int lmax_max = NMT_MAX(c->lmax, c->lmax_mask);
-  c->lfac = my_malloc(3*(lmax_max+1)*sizeof(double));
-  // Precompute log-factorial
-  c->lfac[0] = 0.0;
-  c->lfac[1] = 0.0;
-  for(ii=2;ii<3*(lmax_max+1);ii++)
-    c->lfac[ii] = c->lfac[ii-1]+log((double)(ii));
-
-  if(l_toeplitz>0)
-    populate_toeplitz(c, pcl_masks, l_toeplitz);
-
-  int lstart=0;
-  int max_spin=NMT_MAX(c->s1, c->s2);
-  int has_ss2=(c->s1!=0) && (c->s2!=0) && (!do_teb) && (c->s1!=c->s2);
-  if(!(c->has_00))
-    lstart=max_spin;
-
-#pragma omp parallel default(none)              \
-  shared(c, lstart, do_teb, pcl_masks, has_ss2) \
-  shared(l_toeplitz, l_exact, dl_band)
-  {
-    int ll2,ll3,icc;
-    double *wigner_00=NULL,*wigner_ss1=NULL,*wigner_12=NULL,*wigner_02=NULL,*wigner_ss2=NULL;
-    if(c->has_00 || c->has_0s)
-      wigner_00=my_malloc(2*(c->lmax_mask+1)*sizeof(double));
-    if(c->has_0s || c->has_ss)
-      wigner_ss1=my_malloc(2*(c->lmax_mask+1)*sizeof(double));
-    if(has_ss2)
-      wigner_ss2=my_malloc(2*(c->lmax_mask+1)*sizeof(double));
-    else
-      wigner_ss2=wigner_ss1;
+  // Compute all matrices needed. With purification, those for the purified fields follow from
+  // the ones where they have spin 0, which are stored in place of the final ones if they
+  // aren't part of the output.
+  int spin_a, spin_b, ndef=0;
+  nmt_coupling_def defs[3];
+  flouble ***xi_00=NULL, ***xi_0s=NULL;
+  if(c->pure_any) {
+    xi_00=my_malloc(c->npcl*sizeof(flouble **));
+    xi_0s=my_malloc(c->npcl*sizeof(flouble **));
+  }
+  flouble ***xi_0s_std=my_malloc(c->npcl*sizeof(flouble **));
+  flouble ***xi_pp_std=my_malloc(c->npcl*sizeof(flouble **));
+  flouble ***xi_mm_std=my_malloc(c->npcl*sizeof(flouble **));
+  for(ic=0;ic<c->npcl;ic++) {
+    xi_0s_std[ic] = c->has_0s ? c->xi_0s[ic][0] : NULL;
+    xi_pp_std[ic] = c->has_ss ? c->xi_pp[ic][0] : NULL;
+    xi_mm_std[ic] = c->has_ss ? c->xi_mm[ic][0] : NULL;
     if(c->pure_any) {
-      wigner_12=my_malloc(2*(c->lmax_mask+1)*sizeof(double));
-      wigner_02=my_malloc(2*(c->lmax_mask+1)*sizeof(double));
+      if(c->has_00)
+        xi_00[ic]=c->xi_00[ic];
+      else
+        xi_00[ic]=c->has_0s ? c->xi_0s[ic][1] : c->xi_pp[ic][2];
+      xi_0s[ic]=c->has_0s ? c->xi_0s[ic][0] : c->xi_pp[ic][1];
     }
+  }
 
-#pragma omp for schedule(dynamic)
-    for(ll2=lstart;ll2<=c->lmax;ll2++) {
-      int l3_end=lend_toeplitz(ll2, l_toeplitz, l_exact, dl_band, c->lmax);
-      int l3_start=lstart;
-      if(!(c->pure_any)) //We can use symmetry
-        l3_start=ll2;
-      for(ll3=l3_start;ll3<=l3_end;ll3++) {
-        int l1,lmin_here,lmax_here;
-        int lmin_00=0,lmax_00=2*(c->lmax_mask+1)+1;
-        int lmin_ss1=0,lmax_ss1=2*(c->lmax_mask+1)+1;
-        int lmin_ss2=0,lmax_ss2=2*(c->lmax_mask+1)+1;
-        int lmin_12=0,lmax_12=2*(c->lmax_mask+1)+1;
-        int lmin_02=0,lmax_02=2*(c->lmax_mask+1)+1;
-        lmin_here=abs(ll2-ll3);
-        lmax_here=ll2+ll3;
+  // Spins of the 3js in the 0-s (spin_a) and s-s (both) matrices
+  spin_a=c->s1;
+  spin_b=do_teb ? c->s1 : c->s2;
+  if(c->pure_any && (!(c->has_0s)) && (spin_a==2)) // The purified field is the spin-2 one
+    spin_a=c->s2;
 
-        if(l_toeplitz > 0) {
-          //Set all elements that will be recomputed to zero
-          for(icc=0;icc<c->npcl;icc++) {
-            if(c->has_00)
-              c->xi_00[icc][ll2][ll3]=0;
-            if(c->has_0s)
-              c->xi_0s[icc][0][ll2][ll3]=0;
-            if(c->has_ss) {
-              c->xi_pp[icc][0][ll2][ll3]=0;
-              c->xi_mm[icc][0][ll2][ll3]=0;
-            }
-          }
-        }
+  if(c->has_00 || c->pure_any)
+    defs[ndef++]=(nmt_coupling_def){0, 0, 0, 0, c->npcl, pcl_masks,
+                                    c->pure_any ? xi_00 : c->xi_00, NULL};
+  if(c->has_0s || c->pure_any)
+    defs[ndef++]=(nmt_coupling_def){spin_a, 0, spin_a, 0, c->npcl, pcl_masks,
+                                    c->pure_any ? xi_0s : xi_0s_std, NULL};
+  if(c->has_ss)
+    defs[ndef++]=(nmt_coupling_def){c->s1, spin_b, c->s1, spin_b, c->npcl, pcl_masks,
+                                    xi_pp_std, xi_mm_std};
+  nmt_compute_couplings(c->lmax, c->lmax_mask, ndef, defs);
 
-        if(c->has_00 || c->has_0s)
-	  drc3jj_000(ll2,ll3,&lmin_00,&lmax_00,c->lfac,wigner_00,2*(c->lmax_mask+1));
-        if(c->has_0s || c->has_ss)
-          drc3jj(ll2,ll3,c->s1,-c->s1,&lmin_ss1,&lmax_ss1,wigner_ss1,2*(c->lmax_mask+1));
-        if(has_ss2)
-          drc3jj(ll2,ll3,c->s2,-c->s2,&lmin_ss2,&lmax_ss2,wigner_ss2,2*(c->lmax_mask+1));
-        else {
-          lmin_ss2=lmin_ss1;
-          lmax_ss2=lmax_ss1;
-        }
-	if(c->pure_any) {
-	  drc3jj(ll2,ll3,1,-2,&lmin_12,&lmax_12,wigner_12,2*(c->lmax_mask+1));
-	  drc3jj(ll2,ll3,0,-2,&lmin_02,&lmax_02,wigner_02,2*(c->lmax_mask+1));
-	}
-
-        for(l1=lmin_here;l1<=lmax_here;l1++) {
-          int ipp;
-          if(l1<=c->lmax_mask) {
-            flouble wfac,fac_12=0,fac_02=0;
-            flouble w00=0,wss1=0,wss2=0,w12=0,w02=0;
-            int j02,j12;
-            int j00=l1-lmin_00;
-            int jss1=l1-lmin_ss1;
-            int jss2=l1-lmin_ss2;
-            if(c->has_00 || c->has_0s)
-              w00=j00 < 0 ? 0 : wigner_00[j00];
-            if(c->has_ss || c->has_0s) {
-              wss1=jss1 < 0 ? 0 : wigner_ss1[jss1];
-              wss2=jss2 < 0 ? 0 : wigner_ss2[jss2];
-            }
-
-            if(c->pure_any) {
-	      j12=l1-lmin_12;
-	      j02=l1-lmin_02;
-	      if(ll2>1.) {
-		fac_12=2*sqrt((l1+1.)*(l1+0.)/((ll2+2)*(ll2-1.)));
-		if(l1>1.)
-		  fac_02=sqrt((l1+2.)*(l1+1.)*(l1+0.)*(l1-1.)/((ll2+2.)*(ll2+1.)*(ll2+0.)*(ll2-1.)));
-		else
-		  fac_02=0;
-	      }
-	      else {
-		fac_12=0;
-		fac_02=0;
-	      }
-	      if(j12<0) { //If out of range, w12 is just 0
-		fac_12=0;
-		j12=0;
-	      }
-	      if(j02<0) { //if out of range, w02 is just 0
-		fac_02=0;
-		j02=0;
-	      }
-              w12=j12 < 0 ? 0 : wigner_12[j12];
-              w02=j02 < 0 ? 0 : wigner_02[j02];
-	    }
-
-            for(icc=0;icc<c->npcl;icc++) {
-              double *pcl=pcl_masks[icc];
-              if(c->has_00) {
-                wfac=pcl[l1]*w00*w00;
-                c->xi_00[icc][ll2][ll3]+=wfac;
-              }
-              if(c->has_0s) {
-                double wfac_ispure[2];
-                wfac_ispure[0]=wss1;
-                wfac_ispure[0]*=pcl[l1]*w00;
-                if(c->pure_any) {
-                  wfac_ispure[1]=wss1+fac_12*w12+fac_02*w02;
-                  wfac_ispure[1]*=pcl[l1]*w00;
-                }
-                for(ipp=0;ipp<c->npure_0s;ipp++)
-                  c->xi_0s[icc][ipp][ll2][ll3]+=wfac_ispure[ipp];
-              }
-              if(c->has_ss) {
-                double wfac_ispure[3];
-                int suml=l1+ll2+ll3;
-                wfac_ispure[0]=wss1;
-                wfac_ispure[0]*=wss2*pcl[l1];
-                if(c->pure_any) {
-                  wfac_ispure[1]=wss1+fac_12*w12+fac_02*w02;
-                  wfac_ispure[2]=wfac_ispure[1]*wfac_ispure[1]*pcl[l1];
-                  wfac_ispure[1]*=wss2*pcl[l1];
-                }
-
-                if(suml & 1) { //Odd sum
-                  for(ipp=0;ipp<c->npure_ss;ipp++)
-                    c->xi_mm[icc][ipp][ll2][ll3]+=wfac_ispure[ipp];
-                }
-                else {
-                  for(ipp=0;ipp<c->npure_ss;ipp++)
-                    c->xi_pp[icc][ipp][ll2][ll3]+=wfac_ispure[ipp];
-                }
-              }
-	    }
-	  }
-	}
-
-        if((!(c->pure_any)) && (ll2 != ll3)) { //Can use symmetry
-          for(icc=0;icc<c->npcl;icc++) {
-            if(c->has_00)
-              c->xi_00[icc][ll3][ll2]=c->xi_00[icc][ll2][ll3];
-            if(c->has_0s)
-              c->xi_0s[icc][0][ll3][ll2]=c->xi_0s[icc][0][ll2][ll3];
-            if(c->has_ss) {
-              c->xi_pp[icc][0][ll3][ll2]=c->xi_pp[icc][0][ll2][ll3];
-              c->xi_mm[icc][0][ll3][ll2]=c->xi_mm[icc][0][ll2][ll3];
-            }
-          }
-        }
+  if(c->pure_any) {
+    // xi_mm is zero if any field is purified
+    int lmin=NMT_MAX(c->s1, c->s2);
+    for(ic=0;ic<c->npcl;ic++) {
+      if(c->has_ss) {
+        purify(lmin, c->lmax, xi_0s[ic], c->xi_pp[ic][1]);
+        purify(lmin, c->lmax, xi_00[ic], c->xi_pp[ic][2]);
+        purify(lmin, c->lmax, c->xi_pp[ic][2], c->xi_pp[ic][2]);
       }
-    } //end omp for
-    free(wigner_00);
-    free(wigner_ss1);
-    if(has_ss2)
-      free(wigner_ss2);
-    free(wigner_12);
-    free(wigner_02);
-  } //end omp parallel
-
-  // Fill out lower triangle
-  if(l_toeplitz > 0) {
-    int l2, l3;
-    for(l2=c->lmax+l_exact-l_toeplitz;l2<=c->lmax;l2++) {
-      for(l3=l_exact;l3<=l2+l_toeplitz-c->lmax;l3++){
-        flouble **mat;
-        flouble m;
-	int is_den_zero;
-        int lx=l_exact+l2-l3;
-        for(ic=0;ic<c->npcl;ic++) {
-          if(c->has_00) {
-            mat = c->xi_00[ic];
-	    is_den_zero=((mat[lx][lx] == 0) || (mat[l_exact][l_exact] == 0));
-	    if(is_den_zero)
-	      m=0;
-	    else {
-	      m=mat[lx][l_exact]*sqrt(fabs(mat[l2][l2]*mat[l3][l3]/
-					   (mat[lx][lx]*mat[l_exact][l_exact])));
-	    }
-            mat[l2][l3]=m;
-            mat[l3][l2]=m;
-          }
-          if(c->has_0s) {
-            mat = c->xi_0s[ic][0];
-	    is_den_zero=((mat[lx][lx] == 0) || (mat[l_exact][l_exact] == 0));
-	    if(is_den_zero)
-	      m=0;
-	    else {
-	      m=mat[lx][l_exact]*sqrt(fabs(mat[l2][l2]*mat[l3][l3]/
-					   (mat[lx][lx]*mat[l_exact][l_exact])));
-	    }
-            mat[l2][l3]=m;
-            mat[l3][l2]=m;
-          }
-          if(c->has_ss) {
-            mat = c->xi_pp[ic][0];
-	    is_den_zero=((mat[lx][lx] == 0) || (mat[l_exact][l_exact] == 0));
-	    if(is_den_zero)
-	      m=0;
-	    else {
-	      m=mat[lx][l_exact]*sqrt(fabs(mat[l2][l2]*mat[l3][l3]/
-					   (mat[lx][lx]*mat[l_exact][l_exact])));
-	    }
-            mat[l2][l3]=m;
-            mat[l3][l2]=m;
-            mat = c->xi_mm[ic][0];
-	    is_den_zero=((mat[lx][lx] == 0) || (mat[l_exact][l_exact] == 0));
-	    if(is_den_zero)
-	      m=0;
-	    else {
-	      m=mat[lx][l_exact]*sqrt(fabs(mat[l2][l2]*mat[l3][l3]/
-					   (mat[lx][lx]*mat[l_exact][l_exact])));
-	    }
-            mat[l2][l3]=m;
-            mat[l3][l2]=m;
-          }
-        }
+      if(c->has_0s)
+        purify(lmin, c->lmax, xi_00[ic], c->xi_0s[ic][1]);
+    }
+  }
+  else if(l_toeplitz>0) {
+    for(ic=0;ic<c->npcl;ic++) {
+      if(c->has_00)
+        apply_toeplitz(c->lmax, c->xi_00[ic], l_toeplitz, l_exact, dl_band);
+      if(c->has_0s)
+        apply_toeplitz(c->lmax, c->xi_0s[ic][0], l_toeplitz, l_exact, dl_band);
+      if(c->has_ss) {
+        apply_toeplitz(c->lmax, c->xi_pp[ic][0], l_toeplitz, l_exact, dl_band);
+        apply_toeplitz(c->lmax, c->xi_mm[ic][0], l_toeplitz, l_exact, dl_band);
       }
     }
   }
+
+  free(xi_00);
+  free(xi_0s);
+  free(xi_0s_std);
+  free(xi_pp_std);
+  free(xi_mm_std);
 
   return c;
 }
@@ -610,74 +274,52 @@ void nmt_compute_general_coupling_matrix(int lmax,
 					 int parity,
 					 flouble *xi_out)
 {
-  int nls=lmax+1;
-  int sign = ((n1+n2) & 1) ? -1 : 1;
+  int l2,l3,ip,npar=(parity==2) ? 2 : 1;
+  long nls=lmax+1;
+  int lstart=NMT_MAX((NMT_MAX(n1, n2)), (NMT_MAX(s1, s2)));
+  flouble *wl_mask=my_malloc(nls*sizeof(flouble));
+  flouble **xi_even=my_malloc(nls*sizeof(flouble *));
+  flouble **xi_odd=my_malloc(nls*sizeof(flouble *));
+  flouble *xi_extra=NULL;
 
-#pragma omp parallel default(none)					\
-  shared(lmax, pcl_mask, s1, s2, n1, n2, parity, xi_out, nls, sign)
-  {
-    int same_sn=(s1 == s2) && (n1 == n2);
-    int ll2,ll3,icc;
-    int lstart=NMT_MAX((NMT_MAX(n1, n2)), (NMT_MAX(s1, s2)));
-    flouble *wl_mask=my_malloc((lmax+1)*sizeof(flouble));
-    double *wigner_sn1=NULL,*wigner_sn2=NULL;
-    wigner_sn1=my_malloc(2*(lmax+1)*sizeof(double));
-    if(same_sn)
-      wigner_sn2=wigner_sn1;
+  for(l2=0;l2<=lmax;l2++)
+    wl_mask[l2]=pcl_mask[l2]*(2*l2+1)/(4*M_PI);
+
+  if(parity==0) //The odd part will be added to the even one
+    xi_extra=my_calloc(nls*nls,sizeof(flouble));
+  for(l2=0;l2<=lmax;l2++) {
+    xi_even[l2]=&(xi_out[nls*l2]);
+    if(parity==0)
+      xi_odd[l2]=&(xi_extra[nls*l2]);
+    else if(parity==2)
+      xi_odd[l2]=&(xi_out[nls*(nls+l2)]);
     else
-      wigner_sn2=my_malloc(2*(lmax+1)*sizeof(double));
+      xi_odd[l2]=&(xi_out[nls*l2]);
+  }
 
-    for(ll2=0;ll2<=lmax;ll2++)
-      wl_mask[ll2]=pcl_mask[ll2]*(2*ll2+1)/(4*M_PI);
+  nmt_coupling_def def={n1, n2, s1, s2, 1, &wl_mask,
+                        (parity==-1) ? NULL : &xi_even,
+                        (parity==1) ? NULL : &xi_odd};
+  nmt_compute_couplings(lmax,lmax,1,&def);
 
-#pragma omp for schedule(dynamic)
-    for(ll2=lstart;ll2<=lmax;ll2++) {
-      for(ll3=lstart;ll3<=lmax;ll3++) {
-        int l1,lmin_here,lmax_here;
-	int lmin_sn1=0,lmax_sn1=2*(lmax+1)+1;
-	int lmin_sn2=0,lmax_sn2=2*(lmax+1)+1;
-	int index=ll3+(lmax+1)*ll2;
-        lmin_here=abs(ll2-ll3);
-        lmax_here=ll2+ll3;
-
-
-	drc3jj(ll2,ll3,n1,-s1,&lmin_sn1,&lmax_sn1,wigner_sn1,2*(lmax+1));
-	if(same_sn) {
-	  wigner_sn2=wigner_sn1;
-	  lmin_sn2=lmin_sn1;
-	  lmax_sn2=lmax_sn1;
-	}
-	else
-	  drc3jj(ll2,ll3,n2,-s2,&lmin_sn2,&lmax_sn2,wigner_sn2,2*(lmax+1));
-
-        for(l1=lmin_here;l1<=lmax_here;l1++) {
-          if(l1<=lmax) {
-	    int jsn1=l1-lmin_sn1;
-	    int jsn2=l1-lmin_sn2;
-	    flouble wsn1=0,wsn2=0,pre_par=1;
-	    int suml=l1+ll2+ll3;
-	    wsn1=jsn1 < 0 ? 0 : wigner_sn1[jsn1];
-	    wsn2=jsn2 < 0 ? 0 : wigner_sn2[jsn2];
-	    if((parity==0) ||
-	       ((parity==-1) && (suml & 1)) ||
-	       ((parity==1) && (!(suml & 1))))
-	      xi_out[index] += wl_mask[l1]*wsn1*wsn2;
-	    if(parity==2) {
-	      long index_full=index+(suml & 1)*(lmax+1)*(lmax+1);
-	      xi_out[index_full] += wl_mask[l1]*wsn1*wsn2;
-	    }
-	  }
-	}
-	xi_out[index] *= (2*ll3+1.0); //*sign
-	if(parity==2)
-	  xi_out[index+(lmax+1)*(lmax+1)] *= (2*ll3+1.0);
+#pragma omp parallel for private(l3,ip)
+  for(l2=0;l2<=lmax;l2++) {
+    for(l3=0;l3<=lmax;l3++) {
+      if(parity==0)
+        xi_even[l2][l3]+=xi_odd[l2][l3];
+      for(ip=0;ip<npar;ip++) {
+        if((l2<lstart) || (l3<lstart))
+          xi_out[nls*(nls*ip+l2)+l3]=0;
+        else
+          xi_out[nls*(nls*ip+l2)+l3]*=2*l3+1.;
       }
-    } //end omp for
-    free(wl_mask);
-    free(wigner_sn1);
-    if(!same_sn)
-      free(wigner_sn2);
-  } //end omp parallel
+    }
+  } //end omp parallel for
+
+  free(wl_mask);
+  free(xi_even);
+  free(xi_odd);
+  free(xi_extra);
 }
 
 void nmt_master_calculator_free(nmt_master_calculator *c)
@@ -719,6 +361,5 @@ void nmt_master_calculator_free(nmt_master_calculator *c)
     free(c->xi_pp);
     free(c->xi_mm);
   }
-  free(c->lfac);
   free(c);
 }

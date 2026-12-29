@@ -1,3 +1,5 @@
+from fractions import Fraction
+import math
 import numpy as np
 import os
 import pymaster as nmt
@@ -84,6 +86,151 @@ def test_get_master_coeff():
     with pytest.raises(ValueError):  # Purification only for spin-2
         xid = nmt.get_master_coefficients(pcl_mask, lmax,
                                           0, 1, pure_any=True)
+
+
+def wigner3j(l1, l2, m1, m2):
+    # (l1 l2 L ; m1 m2 -m1-m2) for L from 0 to l1+l2, from exact integers
+    def fac(*args):
+        return math.prod(math.factorial(a) for a in args)
+
+    w = np.zeros(l1+l2+1)
+    m3 = -m1-m2
+    if abs(m1) > l1 or abs(m2) > l2:
+        return w
+    for L in range(max(abs(l1-l2), abs(m3)), l1+l2+1):
+        kmin = max(0, l2-L-m1, l1-L+m2)
+        kmax = min(l1+l2-L, l1-m1, l2+m2)
+        total = sum(Fraction((-1)**k, fac(k, l1+l2-L-k, l1-m1-k, l2+m2-k,
+                                          L-l2+m1+k, L-l1-m2+k))
+                    for k in range(kmin, kmax+1))
+        sq = Fraction(fac(l1+l2-L, l1-l2+L, -l1+l2+L), fac(l1+l2+L+1))
+        sq *= total**2 * fac(l1+m1, l1-m1, l2+m2, l2-m2, L+m3, L-m3)
+        w[L] = (-1)**(l1-l2-m3) * np.sign(float(total)) * math.sqrt(sq)
+    return w
+
+
+def direct_mcm(pcl_mask, lmax, func):
+    # Sum over L of the product of two functions returned by func(l1, l2)
+    wl = np.zeros(2*lmax+1)
+    n = min(len(pcl_mask), len(wl))
+    wl[:n] = (pcl_mask*(2*np.arange(len(pcl_mask))+1)/(4*np.pi))[:n]
+    mat = np.zeros([2, lmax+1, lmax+1])
+    for l1 in range(lmax+1):
+        for l2 in range(lmax+1):
+            w1, w2 = func(l1, l2)
+            terms = wl[:l1+l2+1]*w1*w2
+            odd = (np.arange(l1+l2+1)+l1+l2) % 2
+            mat[0, l1, l2] = np.sum(terms[odd == 0])
+            mat[1, l1, l2] = np.sum(terms[odd == 1])
+    return mat
+
+
+@pytest.mark.parametrize('lmax,lmax_mask', [(0, 2), (1, 1), (2, 0), (3, 8),
+                                            (12, 5), (12, 12), (12, 40)])
+def test_master_coeff_direct(lmax, lmax_mask):
+    rng = np.random.default_rng(1234)
+    # Sign-changing spectra, as we can get from e.g. noise-subtracted masks
+    pcls = rng.normal(size=(2, lmax_mask+1))
+    tol = 1E-13*np.amax(np.fabs(pcls))*(lmax_mask+1)
+
+    def test(xi, s1, s2, i_mask, parity):
+        mat = direct_mcm(pcls[i_mask], lmax,
+                         lambda l1, l2: (wigner3j(l1, l2, s1, -s1),
+                                         wigner3j(l1, l2, s2, -s2)))
+        assert np.all(np.fabs(xi[i_mask]-mat[parity]) < tol)
+
+    for s in [1, 2, 3]:
+        xi = nmt.get_master_coefficients(pcls, lmax, 0, s, is_teb=True)
+        for im in range(2):
+            test(xi['00'], 0, 0, im, 0)
+            test(xi['0s'][0], 0, s, im, 0)
+            test(xi['pp'][0], s, s, im, 0)
+            test(xi['mm'][0], s, s, im, 1)
+    xi = nmt.get_master_coefficients(pcls, lmax, 1, 3)
+    test(xi['pp'][0], 1, 3, 0, 0)
+    test(xi['mm'][0], 1, 3, 0, 1)
+
+
+@pytest.mark.parametrize('spins', [(2, 2, 2, 2), (2, -2, 2, 2),
+                                   (-2, 2, 2, 2), (-2, -2, 2, 2),
+                                   (0, -2, 0, 2), (1, -1, 2, 0),
+                                   (3, 1, -2, 2)])
+def test_general_mcm_direct(spins):
+    s1, s2, n1, n2 = spins
+    lmax = 11
+    pcl = np.random.default_rng(1234).normal(size=lmax+1)
+    mat = direct_mcm(pcl, lmax,
+                     lambda l1, l2: (wigner3j(l1, l2, n1, -s1),
+                                     wigner3j(l1, l2, n2, -s2)))
+    mat *= 2*np.arange(lmax+1)+1
+    lmin = max(spins)
+    mat[:, :lmin] = 0
+    mat[:, :, :lmin] = 0
+    xi = nmt.get_general_coupling_matrix(pcl, *spins, parity='both')
+    assert np.allclose(xi, mat, rtol=0, atol=1E-12)
+    for parity, m in [('all', mat[0]+mat[1]), ('even', mat[0]),
+                      ('odd', mat[1])]:
+        xi = nmt.get_general_coupling_matrix(pcl, *spins, parity=parity)
+        assert np.allclose(xi, m, rtol=0, atol=1E-12)
+
+
+def test_master_coeff_pure():
+    lmax = 10
+    pcl = 1/(1+np.arange(2*lmax+1.))
+
+    def w_pure(l1, l2):
+        w = wigner3j(l1, l2, 2, -2)
+        if l1 >= 2:
+            L = np.arange(l1+l2+1)
+            f1 = 2*np.sqrt(L*(L+1)/((l1+2)*(l1-1)))
+            f2 = np.sqrt((L+2)*(L+1)*L*np.fabs(L-1) /
+                         ((l1+2)*(l1+1)*l1*(l1-1)))
+            w += f1*wigner3j(l1, l2, 1, -2)+f2*wigner3j(l1, l2, 0, -2)
+        return w
+
+    def test(xi, func):
+        assert np.allclose(xi, direct_mcm(pcl, lmax, func)[0],
+                           rtol=1E-11, atol=1E-14)
+
+    xi = nmt.get_master_coefficients(pcl, lmax, 0, 2, is_teb=True,
+                                     pure_any=True)
+    xi02 = nmt.get_master_coefficients(pcl, lmax, 0, 2, pure_any=True)
+    xi22 = nmt.get_master_coefficients(pcl, lmax, 2, 2, pure_any=True)
+    assert np.array_equal(xi['0s'], xi02['0s'])
+    assert np.array_equal(xi['pp'], xi22['pp'])
+    test(xi['0s'][0], lambda l1, l2: (wigner3j(l1, l2, 0, 0),
+                                      wigner3j(l1, l2, 2, -2)))
+    test(xi['0s'][1], lambda l1, l2: (wigner3j(l1, l2, 0, 0),
+                                      w_pure(l1, l2)))
+    test(xi['pp'][1], lambda l1, l2: (wigner3j(l1, l2, 2, -2),
+                                      w_pure(l1, l2)))
+    test(xi['pp'][2], lambda l1, l2: (w_pure(l1, l2), w_pure(l1, l2)))
+    # No E-B mixing with purification
+    assert np.all(xi['mm'][1:] == 0)
+
+    # Only one of the fields can be purified here. Order doesn't matter.
+    for spins in [(1, 2), (2, 1)]:
+        xi = nmt.get_master_coefficients(pcl, lmax, *spins, pure_any=True)
+        test(xi['pp'][1], lambda l1, l2: (wigner3j(l1, l2, 1, -1),
+                                          w_pure(l1, l2)))
+        assert np.all(xi['mm'][1] == 0)
+
+
+def test_master_coeff_high_l():
+    # For a white mask the sums over L are given by the
+    # orthogonality of the 3j symbols, for any l.
+    lmax = 600
+    pcl = np.full(2*lmax+1, 4*np.pi)
+    one = np.ones([lmax+1, lmax+1])
+    one[:, :2] = 0
+    one[:2, :] = 0
+    xi = nmt.get_master_coefficients(pcl, lmax, 0, 2, is_teb=True)
+    assert np.allclose(xi['00'], 1, rtol=0, atol=1E-10)
+    assert np.allclose(xi['0s'][0], 0, rtol=0, atol=1E-10)
+    assert np.allclose(xi['pp'][0]+xi['mm'][0], one, rtol=0, atol=1E-10)
+    xi = nmt.get_master_coefficients(pcl, lmax, 4, 4)
+    assert np.allclose((xi['pp'][0]+xi['mm'][0])[4:, 4:], 1,
+                       rtol=0, atol=1E-10)
 
 
 def test_toeplitz_raises():

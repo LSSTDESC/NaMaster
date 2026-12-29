@@ -299,7 +299,6 @@ class master_calculator(object):
     has_ss = property(_nmtlib.master_calculator_has_ss_get, _nmtlib.master_calculator_has_ss_set)
     xi_pp = property(_nmtlib.master_calculator_xi_pp_get, _nmtlib.master_calculator_xi_pp_set)
     xi_mm = property(_nmtlib.master_calculator_xi_mm_get, _nmtlib.master_calculator_xi_mm_set)
-    lfac = property(_nmtlib.master_calculator_lfac_get, _nmtlib.master_calculator_lfac_set)
     pure_any = property(_nmtlib.master_calculator_pure_any_get, _nmtlib.master_calculator_pure_any_set)
     npure_0s = property(_nmtlib.master_calculator_npure_0s_get, _nmtlib.master_calculator_npure_0s_set)
     npure_ss = property(_nmtlib.master_calculator_npure_ss_get, _nmtlib.master_calculator_npure_ss_set)
