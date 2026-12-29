@@ -8,6 +8,7 @@
 - Faster contaminant deprojection with many templates
 - Faster binning of mode-coupling matrices
 - SHTs skip rings where the map is zero
+- Fixed out-of-bounds read when reading flat-sky workspaces from file
 
 # v3.0
 - Implemented covariances for catalog-based fields (#247)

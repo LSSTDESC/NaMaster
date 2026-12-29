@@ -3535,8 +3535,8 @@ nmt_workspace_flat *workspace_flat_from_data(int ncls, double lmax,
   w->fs->n_ell=nell4;
   w->fs->ell_min=my_malloc(sizeof(double)*w->fs->n_ell);
   memcpy(w->fs->ell_min,f_ell,w->fs->n_ell*sizeof(double));
-  w->n_cells=my_malloc(sizeof(int)*nell4);
-  memcpy(w->n_cells,ells,nell4*sizeof(int));
+  w->n_cells=my_malloc(sizeof(int)*nell2);
+  memcpy(w->n_cells,ells,nell2*sizeof(int));
   w->bin=nmt_bins_flat_create(nlb1,beam1,beam2);
   w->coupling_matrix_unbinned=my_malloc(ncl11*sizeof(double *));
   for(ii=0;ii<ncl11;ii++) {
