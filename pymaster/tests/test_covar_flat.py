@@ -1,5 +1,6 @@
 import pytest
 import os
+import fitsio
 import numpy as np
 import pymaster as nmt
 from .utils import read_flat_map
@@ -174,3 +175,41 @@ def test_covar_deprecated():
                                           [CT.cltt], [CT.cltt],
                                           CT.w)
     assert np.all((covar1 == covar2).flatten())
+
+
+def test_covar_flat_direct_sum(tmp_path):
+    # Compare coupling coefficients with a direct sum over all pixel pairs
+    nx, ny = 12, 9
+    lx, ly = np.radians(10.), np.radians(8.)
+    x = (np.arange(nx)+0.5)/nx
+    y = (np.arange(ny)+0.5)/ny
+    # Separable masks have symmetric power spectra
+    masks = [np.outer(y**i*(1-y), x*(1-x)**i) for i in range(1, 5)]
+    fs = [nmt.NmtFieldFlat(lx, ly, m, [m]) for m in masks]
+    edges = np.arange(0, 260, 50.)
+    b = nmt.NmtBinFlat(edges[:-1], edges[1:])
+    cw = nmt.NmtCovarianceWorkspaceFlat.from_fields(fs[0], fs[1], b,
+                                                    fs[2], fs[3], b)
+    fname = str(tmp_path/"cw.fits")
+    cw.write_to(fname)
+    f = fitsio.FITS(fname)
+
+    iy, ix = [i.flatten() for i in np.mgrid[:ny, :nx]]
+    ky = np.where(2*iy <= ny, iy, iy-ny)*2*np.pi/ly
+    kx = np.where(2*ix <= nx, ix, ix-nx)*2*np.pi/lx
+    k = np.sqrt(kx**2+ky**2)
+    dphi = 2*(np.arctan2(ky, kx)[:, None]-np.arctan2(ky, kx))
+    bn = ((k >= edges[:-1, None]) & (k < edges[1:, None])).astype(float)
+    bn /= np.sum(bn, axis=1)[:, None]
+    for wick, (i, j, m, n) in [('1122', (0, 2, 1, 3)),
+                               ('1221', (0, 3, 1, 2))]:
+        pcl = np.real(np.fft.fft2(masks[i]*masks[j]) *
+                      np.conj(np.fft.fft2(masks[m]*masks[n])))/(nx*ny)**2
+        pcl = pcl[(iy[:, None]-iy) % ny, (ix[:, None]-ix) % nx]
+        for name, fac in [('00', 1), ('02', np.cos(dphi)),
+                          ('22P', np.cos(dphi)**2),
+                          ('22M', np.sin(dphi)**2)]:
+            xi = bn @ (pcl*fac) @ bn.T
+            xi2 = f[f'XI{name}_{wick}'].read()
+            assert np.amax(np.abs(xi2-xi)) < 1E-10*np.amax(np.abs(xi))
+    f.close()

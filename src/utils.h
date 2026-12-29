@@ -510,6 +510,54 @@ void he_map_product(long nside,flouble *mp1,flouble *mp2,flouble *mp_out);
  */
 flouble he_map_dot(long nside,flouble *mp1,flouble *mp2);
 
+#define NMT_FLAT_ZERO 0 //!< 0
+#define NMT_FLAT_ONE 1 //!< 1
+#define NMT_FLAT_COS 2 //!< cos(s*(phi_1-phi_2))
+#define NMT_FLAT_SIN 3 //!< sin(s*(phi_1-phi_2))
+#define NMT_FLAT_PURE 4 //!< (k_2/k_1)^2 (or 1 if both are zero)
+
+/**
+ * @brief Defines a flat-sky coupling coefficient. See nmt_compute_couplings_flat().
+ */
+typedef struct {
+  int type1; //!< Factor for the first field (one of the NMT_FLAT_XXX values above).
+  int type2; //!< Factor for the second field.
+  int sign; //!< Overall sign.
+} nmt_flat_element;
+
+/**
+ * @brief Computes flat-sky mode-coupling coefficients using FFTs.
+ *
+ * Computes sums of the form
+ * \f[
+ *    \sum_{{\bf k}_1\in b_1}\sum_{{\bf k}_2\in b_2} M({\bf k}_1-{\bf k}_2)\,
+ *    T_1({\bf k}_1,{\bf k}_2)\,T_2({\bf k}_1,{\bf k}_2)\,W({\bf k}_2)
+ * \f]
+ * All maps have fs->npix elements, covering all positive and negative wavevectors.
+ * @param fs nmt_flatsky_info structure describing the flat-sky patch.
+ * @param nkernel Number of mask power spectra.
+ * @param kernel Mask power spectra M.
+ * @param cs1 Maps of cos(s*phi) and sin(s*phi) for the first field (only used if needed).
+ * @param cs2 Same as \p cs1 for the second field.
+ * @param same_spin Set to non-zero if \p cs1 and \p cs2 are the same, to save time.
+ * @param kmod Map of |k| (only used for NMT_FLAT_PURE).
+ * @param weight Map of W. Set to NULL for no weights.
+ * @param nb1 Number of bands for k_1.
+ * @param i_b1 Map of band indices for k_1 (negative if not in any band).
+ * @param nbin2 Number of different binnings for k_2.
+ * @param nb2 Number of bands for each of the binnings of k_2.
+ * @param i_b2 Maps of band indices for each of the binnings of k_2.
+ * @param nel Number of coefficients to calculate for each mask power spectrum.
+ * @param el Definition of each coefficient.
+ * @param out The coefficients are added to these arrays, with element
+ *        [ikernel][ibin2][(iel*nb1+ib1)*nb2[ibin2]+ib2].
+ */
+void nmt_compute_couplings_flat(nmt_flatsky_info *fs,int nkernel,flouble **kernel,
+				flouble **cs1,flouble **cs2,int same_spin,
+				flouble *kmod,flouble *weight,
+				int nb1,int *i_b1,int nbin2,int *nb2,int **i_b2,
+				int nel,nmt_flat_element *el,flouble ***out);
+
 int cov_get_coupling_pair_index(int na,int nc,int nb,int nd,
 				int ia1,int ia2,int ic1,int ic2,
 				int ib1,int ib2,int id1,int id2,
