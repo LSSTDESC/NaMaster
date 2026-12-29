@@ -3030,6 +3030,17 @@ void asserting(int expression)
     report_error(NMT_ERROR_INCONSISTENT,"Passing inconsistent arguments from python\n");
 }
 
+// Copies a square matrix stored as pointers to its rows into contiguous memory
+static void copy_matrix(int lmax,double **mat,double *out)
+{
+  int ll;
+  long nls=lmax+1;
+
+#pragma omp parallel for
+  for(ll=0;ll<=lmax;ll++)
+    memcpy(&(out[nls*ll]),mat[ll],nls*sizeof(double));
+}
+
 
 
 void get_xis(int lmax, int lmax_mask,
@@ -3038,7 +3049,7 @@ void get_xis(int lmax, int lmax_mask,
 	     int do_teb, int l_toeplitz, int l_exact,
 	     int dl_band, double *ldout, long nldout)
 {
-  int imask,ipure,ll,nmask=ncl1;
+  int imask,ipure,nmask=ncl1;
   double **pcl_masks=my_malloc(nmask*sizeof(double *));
 
   asserting(nell1==lmax_mask+1);
@@ -3063,11 +3074,7 @@ void get_xis(int lmax, int lmax_mask,
   if(c->has_00) {
     for(imask=0;imask<nmask;imask++) {
       long indmask=nls*nls*imask;
-      for(ll=0;ll<=lmax;ll++) {
-	memcpy(&(ldout[ind_sofar+indmask+nls*ll]),
-	       c->xi_00[imask][ll],
-	       nls*sizeof(double));
-      }
+      copy_matrix(lmax, c->xi_00[imask], &(ldout[ind_sofar+indmask]));
     }
     ind_sofar+=nmask*nls*nls;
   }
@@ -3077,11 +3084,7 @@ void get_xis(int lmax, int lmax_mask,
       long indpure=nls*nls*nmask*ipure;
       for(imask=0;imask<nmask;imask++) {
 	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_0s[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
+	copy_matrix(lmax, c->xi_0s[imask][ipure], &(ldout[ind_sofar+indpure+indmask]));
       }
     }
     ind_sofar+=nmask*c->npure_0s*nls*nls;
@@ -3092,11 +3095,7 @@ void get_xis(int lmax, int lmax_mask,
       long indpure=nls*nls*nmask*ipure;
       for(imask=0;imask<nmask;imask++) {
 	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_pp[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
+	copy_matrix(lmax, c->xi_pp[imask][ipure], &(ldout[ind_sofar+indpure+indmask]));
       }
     }
     ind_sofar+=nmask*c->npure_ss*nls*nls;
@@ -3104,11 +3103,7 @@ void get_xis(int lmax, int lmax_mask,
       long indpure=nls*nls*nmask*ipure;
       for(imask=0;imask<nmask;imask++) {
 	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_mm[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
+	copy_matrix(lmax, c->xi_mm[imask][ipure], &(ldout[ind_sofar+indpure+indmask]));
       }
     }
     ind_sofar+=nmask*c->npure_ss*nls*nls;
