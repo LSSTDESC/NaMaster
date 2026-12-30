@@ -67,15 +67,6 @@ static nmt_workspace_flat *nmt_workspace_flat_new(int ncls,nmt_flatsky_info *fs,
   return w;
 }
 
-static int check_flatsky_infos(nmt_flatsky_info *fs1,nmt_flatsky_info *fs2)
-{
-  if(fs1->nx!=fs2->nx) return 1;
-  if(fs1->ny!=fs2->ny) return 1;
-  if(fs1->lx!=fs2->lx) return 1;
-  if(fs1->ly!=fs2->ly) return 1;
-  return 0;
-}
-
 nmt_workspace_flat *nmt_compute_coupling_matrix_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,
 						     nmt_binning_scheme_flat *bin,
 						     flouble lmn_x,flouble lmx_x,
@@ -118,7 +109,7 @@ nmt_workspace_flat *nmt_compute_coupling_matrix_flat(nmt_field_flat *fl1,nmt_fie
 
   fcomplex *cmask1,*cmask2;
   flouble *maskprod,*beamprod;
-  flouble *cosarr1,*sinarr1,*cosarr2,*sinarr2,*kmodarr;
+  flouble *cosarr1=NULL,*sinarr1=NULL,*cosarr2=NULL,*sinarr2=NULL,*kmodarr;
   int *i_band,*i_band_nocut,*i_ring;
   cmask1=dftw_malloc(fs->ny*(fs->nx/2+1)*sizeof(fcomplex));
   fs_map2alm(fl1->fs,1,0,&(fl1->mask),&cmask1);
@@ -190,7 +181,9 @@ nmt_workspace_flat *nmt_compute_coupling_matrix_flat(nmt_field_flat *fl1,nmt_fie
 	  kx=-(fs->nx-ix1)*dkx;
 	  ix_here=fs->nx-ix1;
 	}
-	index_here=ix_here+(fs->nx/2+1)*iy1;
+	// The real FFT stores only kx>=0. For negative kx reflect both axes.
+	int iy_here=(ix_here==ix1 || iy1==0) ? iy1 : fs->ny-iy1;
+	index_here=ix_here+(fs->nx/2+1)*iy_here;
 	
 	maskprod[index]=(creal(cmask1[index_here])*creal(cmask2[index_here])+
 			 cimag(cmask1[index_here])*cimag(cmask2[index_here]));
@@ -270,211 +263,70 @@ nmt_workspace_flat *nmt_compute_coupling_matrix_flat(nmt_field_flat *fl1,nmt_fie
   free(x_out_range);
   free(y_out_range);
 
-#pragma omp parallel default(none)			\
-  shared(fs,i_ring,i_band,i_band_nocut,w)		\
-  shared(cosarr1,sinarr1,cosarr2,sinarr2,kmodarr)       \
-  shared(maskprod,beamprod,spin_1,spin_2)
-  {
-    int iy1,ix1,ix2,iy2;
-    int pe1=w->pe1,pe2=w->pe2,pb1=w->pb1,pb2=w->pb2;
-    int pure_any=pe1 || pb1 || pe2 || pb2;
-    flouble **coup_unbinned_thr,**coup_binned_thr;
-    coup_unbinned_thr=my_malloc(w->bin->n_bands*w->ncls*sizeof(flouble *));
-    for(iy1=0;iy1<w->bin->n_bands*w->ncls;iy1++)
-      coup_unbinned_thr[iy1]=my_calloc(w->fs->n_ell*w->ncls,sizeof(flouble));
-    coup_binned_thr=my_malloc(w->bin->n_bands*w->ncls*sizeof(flouble *));
-    for(iy1=0;iy1<w->bin->n_bands*w->ncls;iy1++)
-      coup_binned_thr[iy1]=my_calloc(w->bin->n_bands*w->ncls,sizeof(flouble));
-
-#pragma omp for
-    for(iy1=0;iy1<fs->ny;iy1++) {
-      for(ix1=0;ix1<fs->nx;ix1++) {
-	int index1=ix1+fs->nx*iy1;
-	int ik1=i_band[index1];
-	if(ik1>=0) {
-	  flouble inv_k1=0;
-	  ik1*=w->ncls;
-	  if((index1>0) && (w->ncls>1))
-	    inv_k1=1./kmodarr[index1];
-	  for(iy2=0;iy2<fs->ny;iy2++) {
-	    for(ix2=0;ix2<fs->nx;ix2++) {
-	      int index2=ix2+fs->nx*iy2;
-	      int ir2=i_ring[index2];
-	      int ik2=i_band_nocut[index2];
-	      flouble cdiff1=1,sdiff1=0,cdiff2=1,sdiff2=0,kr=1,mp;
-	      int index;
-	      int iy=iy1-iy2;
-	      int ix=ix1-ix2;
-	      if(iy<0) iy+=fs->ny;
-	      if(ix<0) ix+=fs->nx;
-	      ik2*=w->ncls;
-	      ir2*=w->ncls;
-	      index=ix+fs->nx*iy;
-	      
-	      if(w->ncls>1) {
-		cdiff1=cosarr1[index1]*cosarr1[index2]+sinarr1[index1]*sinarr1[index2];
-		sdiff1=sinarr1[index1]*cosarr1[index2]-cosarr1[index1]*sinarr1[index2];
-		cdiff2=cosarr2[index1]*cosarr2[index2]+sinarr2[index1]*sinarr2[index2];
-		sdiff2=sinarr2[index1]*cosarr2[index2]-cosarr2[index1]*sinarr2[index2];
-		if((index1==0) && (index2==0))
-		  kr=1;
-		else
-		  kr=kmodarr[index2]*inv_k1;
-		kr*=kr;
-	      }
-	      mp=maskprod[index]*beamprod[index2];
-	      
-	      if(w->ncls==1) {
-		if(ir2>=0)
-		  coup_unbinned_thr[ik1+0][ir2+0]+=mp;
-		if(ik2>=0)
-		  coup_binned_thr[ik1+0][ik2+0]+=mp;
-	      }
-	      else if(w->ncls==2) {
-		flouble fc[2],fs[2];
-		fc[0]=cdiff1*mp;
-		fs[0]=sdiff1*mp;
-		if(pure_any) {
-		  fc[1]=kr*mp; fs[1]=0;
-		}
-		if(ir2>=0) {
-		  coup_unbinned_thr[ik1+0][ir2+0]+=fc[pe1+pe2]; //TE,TE
-		  coup_unbinned_thr[ik1+0][ir2+1]-=fs[pe1+pe2]; //TE,TB
-		  coup_unbinned_thr[ik1+1][ir2+0]+=fs[pb1+pb2]; //TB,TE
-		  coup_unbinned_thr[ik1+1][ir2+1]+=fc[pb1+pb2]; //TB,TB
-		}
-		if(ik2>=0) {
-		  coup_binned_thr[ik1+0][ik2+0]+=fc[pe1+pe2]; //TE,TE
-		  coup_binned_thr[ik1+0][ik2+1]-=fs[pe1+pe2]; //TE,TB
-		  coup_binned_thr[ik1+1][ik2+0]+=fs[pb1+pb2]; //TB,TE
-		  coup_binned_thr[ik1+1][ik2+1]+=fc[pb1+pb2]; //TB,TB
-		}
-	      }
-	      else if(w->ncls==4) {
-		flouble fc1[2],fs1[2];
-		flouble fc2[2],fs2[2];
-		fc1[0]=cdiff1; fs1[0]=sdiff1;
-		fc2[0]=cdiff2; fs2[0]=sdiff2;
-		if(pure_any) {
-		  fc1[1]=kr; fs1[1]=0;
-		  fc2[1]=kr; fs2[1]=0;
-		}
-		if(ir2>=0) {
-		  coup_unbinned_thr[ik1+0][ir2+0]+=fc1[pe1]*fc2[pe2]*mp; //EE,EE
-		  coup_unbinned_thr[ik1+0][ir2+1]-=fc1[pe1]*fs2[pe2]*mp; //EE,EB
-		  coup_unbinned_thr[ik1+0][ir2+2]-=fs1[pe1]*fc2[pe2]*mp; //EE,BE
-		  coup_unbinned_thr[ik1+0][ir2+3]+=fs1[pe1]*fs2[pe2]*mp; //EE,BB
-		  coup_unbinned_thr[ik1+1][ir2+0]+=fc1[pe1]*fs2[pb2]*mp; //EB,EE
-		  coup_unbinned_thr[ik1+1][ir2+1]+=fc1[pe1]*fc2[pb2]*mp; //EB,EB
-		  coup_unbinned_thr[ik1+1][ir2+2]-=fs1[pe1]*fs2[pb2]*mp; //EB,BE
-		  coup_unbinned_thr[ik1+1][ir2+3]-=fs1[pe1]*fc2[pb2]*mp; //EB,BB
-		  coup_unbinned_thr[ik1+2][ir2+0]+=fs1[pb1]*fc2[pe2]*mp; //BE,EE
-		  coup_unbinned_thr[ik1+2][ir2+1]-=fs1[pb1]*fs2[pe2]*mp; //BE,EB
-		  coup_unbinned_thr[ik1+2][ir2+2]+=fc1[pb1]*fc2[pe2]*mp; //BE,BE
-		  coup_unbinned_thr[ik1+2][ir2+3]-=fc1[pb1]*fs2[pe2]*mp; //BE,BB
-		  coup_unbinned_thr[ik1+3][ir2+0]+=fs1[pb1]*fs2[pb2]*mp; //BB,EE
-		  coup_unbinned_thr[ik1+3][ir2+1]+=fs1[pb1]*fc2[pb2]*mp; //BB,EB
-		  coup_unbinned_thr[ik1+3][ir2+2]+=fc1[pb1]*fs2[pb2]*mp; //BB,BE
-		  coup_unbinned_thr[ik1+3][ir2+3]+=fc1[pb1]*fc2[pb2]*mp; //BB,BB
-		}
-		if(ik2>=0) {
-		  coup_binned_thr[ik1+0][ik2+0]+=fc1[pe1]*fc2[pe2]*mp; //EE,EE
-		  coup_binned_thr[ik1+0][ik2+1]-=fc1[pe1]*fs2[pe2]*mp; //EE,EB
-		  coup_binned_thr[ik1+0][ik2+2]-=fs1[pe1]*fc2[pe2]*mp; //EE,BE
-		  coup_binned_thr[ik1+0][ik2+3]+=fs1[pe1]*fs2[pe2]*mp; //EE,BB
-		  coup_binned_thr[ik1+1][ik2+0]+=fc1[pe1]*fs2[pb2]*mp; //EB,EE
-		  coup_binned_thr[ik1+1][ik2+1]+=fc1[pe1]*fc2[pb2]*mp; //EB,EB
-		  coup_binned_thr[ik1+1][ik2+2]-=fs1[pe1]*fs2[pb2]*mp; //EB,BE
-		  coup_binned_thr[ik1+1][ik2+3]-=fs1[pe1]*fc2[pb2]*mp; //EB,BB
-		  coup_binned_thr[ik1+2][ik2+0]+=fs1[pb1]*fc2[pe2]*mp; //BE,EE
-		  coup_binned_thr[ik1+2][ik2+1]-=fs1[pb1]*fs2[pe2]*mp; //BE,EB
-		  coup_binned_thr[ik1+2][ik2+2]+=fc1[pb1]*fc2[pe2]*mp; //BE,BE
-		  coup_binned_thr[ik1+2][ik2+3]-=fc1[pb1]*fs2[pe2]*mp; //BE,BB
-		  coup_binned_thr[ik1+3][ik2+0]+=fs1[pb1]*fs2[pb2]*mp; //BB,EE
-		  coup_binned_thr[ik1+3][ik2+1]+=fs1[pb1]*fc2[pb2]*mp; //BB,EB
-		  coup_binned_thr[ik1+3][ik2+2]+=fc1[pb1]*fs2[pb2]*mp; //BB,BE
-		  coup_binned_thr[ik1+3][ik2+3]+=fc1[pb1]*fc2[pb2]*mp; //BB,BB
-		}
-	      }
-	      else if(w->ncls==7) {
-		flouble fc1[2],fs1[2];
-		flouble fc2[2],fs2[2];
-		fc1[0]=cdiff1; fs1[0]=sdiff1;
-		fc2[0]=cdiff2; fs2[0]=sdiff2;
-		if(pure_any) {
-		  fc1[1]=kr; fs1[1]=0;
-		  fc2[1]=kr; fs2[1]=0;
-		}
-		if(ir2>=0) {
-		  coup_unbinned_thr[ik1+0][ir2+0]+=mp; //TT,TT
-		  coup_unbinned_thr[ik1+1][ir2+1]+=fc1[pe1+pe2]*mp; //TE,TE
-		  coup_unbinned_thr[ik1+1][ir2+2]-=fs1[pe1+pe2]*mp; //TE,TB
-		  coup_unbinned_thr[ik1+2][ir2+1]+=fs1[pb1+pb2]*mp; //TB,TE
-		  coup_unbinned_thr[ik1+2][ir2+2]+=fc1[pb1+pb2]*mp; //TB,TB
-		  coup_unbinned_thr[ik1+3][ir2+3]+=fc1[pe2]*fc2[pe2]*mp; //EE,EE
-		  coup_unbinned_thr[ik1+3][ir2+4]-=fc1[pe2]*fs2[pe2]*mp; //EE,EB
-		  coup_unbinned_thr[ik1+3][ir2+5]-=fs1[pe2]*fc2[pe2]*mp; //EE,BE
-		  coup_unbinned_thr[ik1+3][ir2+6]+=fs1[pe2]*fs2[pe2]*mp; //EE,BB
-		  coup_unbinned_thr[ik1+4][ir2+3]+=fc1[pe2]*fs2[pb2]*mp; //EB,EE
-		  coup_unbinned_thr[ik1+4][ir2+4]+=fc1[pe2]*fc2[pb2]*mp; //EB,EB
-		  coup_unbinned_thr[ik1+4][ir2+5]-=fs1[pe2]*fs2[pb2]*mp; //EB,BE
-		  coup_unbinned_thr[ik1+4][ir2+6]-=fs1[pe2]*fc2[pb2]*mp; //EB,BB
-		  coup_unbinned_thr[ik1+5][ir2+3]+=fs1[pb2]*fc2[pe2]*mp; //BE,EE
-		  coup_unbinned_thr[ik1+5][ir2+4]-=fs1[pb2]*fs2[pe2]*mp; //BE,EB
-		  coup_unbinned_thr[ik1+5][ir2+5]+=fc1[pb2]*fc2[pe2]*mp; //BE,BE
-		  coup_unbinned_thr[ik1+5][ir2+6]-=fc1[pb2]*fs2[pe2]*mp; //BE,BB
-		  coup_unbinned_thr[ik1+6][ir2+3]+=fs1[pb2]*fs2[pb2]*mp; //BB,EE
-		  coup_unbinned_thr[ik1+6][ir2+4]+=fs1[pb2]*fc2[pb2]*mp; //BB,EB
-		  coup_unbinned_thr[ik1+6][ir2+5]+=fc1[pb2]*fs2[pb2]*mp; //BB,BE
-		  coup_unbinned_thr[ik1+6][ir2+6]+=fc1[pb2]*fc2[pb2]*mp; //BB,BB
-		}
-		if(ik2>=0) {
-		  coup_binned_thr[ik1+0][ik2+0]+=mp; //TT,TT
-		  coup_binned_thr[ik1+1][ik2+1]+=fc1[pe1+pe2]*mp; //TE,TE
-		  coup_binned_thr[ik1+1][ik2+2]-=fs1[pe1+pe2]*mp; //TE,TB
-		  coup_binned_thr[ik1+2][ik2+1]+=fs1[pb1+pb2]*mp; //TB,TE
-		  coup_binned_thr[ik1+2][ik2+2]+=fc1[pb1+pb2]*mp; //TB,TB
-		  coup_binned_thr[ik1+3][ik2+3]+=fc1[pe2]*fc2[pe2]*mp; //EE,EE
-		  coup_binned_thr[ik1+3][ik2+4]-=fc1[pe2]*fs2[pe2]*mp; //EE,EB
-		  coup_binned_thr[ik1+3][ik2+5]-=fs1[pe2]*fc2[pe2]*mp; //EE,BE
-		  coup_binned_thr[ik1+3][ik2+6]+=fs1[pe2]*fs2[pe2]*mp; //EE,BB
-		  coup_binned_thr[ik1+4][ik2+3]+=fc1[pe2]*fs2[pb2]*mp; //EB,EE
-		  coup_binned_thr[ik1+4][ik2+4]+=fc1[pe2]*fc2[pb2]*mp; //EB,EB
-		  coup_binned_thr[ik1+4][ik2+5]-=fs1[pe2]*fs2[pb2]*mp; //EB,BE
-		  coup_binned_thr[ik1+4][ik2+6]-=fs1[pe2]*fc2[pb2]*mp; //EB,BB
-		  coup_binned_thr[ik1+5][ik2+3]+=fs1[pb2]*fc2[pe2]*mp; //BE,EE
-		  coup_binned_thr[ik1+5][ik2+4]-=fs1[pb2]*fs2[pe2]*mp; //BE,EB
-		  coup_binned_thr[ik1+5][ik2+5]+=fc1[pb2]*fc2[pe2]*mp; //BE,BE
-		  coup_binned_thr[ik1+5][ik2+6]-=fc1[pb2]*fs2[pe2]*mp; //BE,BB
-		  coup_binned_thr[ik1+6][ik2+3]+=fs1[pb2]*fs2[pb2]*mp; //BB,EE
-		  coup_binned_thr[ik1+6][ik2+4]+=fs1[pb2]*fc2[pb2]*mp; //BB,EB
-		  coup_binned_thr[ik1+6][ik2+5]+=fc1[pb2]*fs2[pb2]*mp; //BB,BE
-		  coup_binned_thr[ik1+6][ik2+6]+=fc1[pb2]*fc2[pb2]*mp; //BB,BB
-		}
-	      }		
-	    }
+  //Factors multiplying the mask power spectrum for each field: [is_pure]
+  int fcos[2]={NMT_FLAT_COS,NMT_FLAT_PURE};
+  int fsin[2]={NMT_FLAT_SIN,NMT_FLAT_ZERO};
+  int nel=0,icl1[49],icl2[49];
+  nmt_flat_element el[49];
+#define ADD_ELEMENT(i1,i2,t1,t2,sgn) {					\
+    icl1[nel]=i1; icl2[nel]=i2;						\
+    el[nel].type1=t1; el[nel].type2=t2; el[nel].sign=sgn; nel++;	\
+  }
+  if((w->ncls==1) || (w->ncls==7))
+    ADD_ELEMENT(0,0,NMT_FLAT_ONE,NMT_FLAT_ONE,1); //TT,TT
+  if((w->ncls==2) || (w->ncls==7)) {
+    int i0=(w->ncls==7) ? 1 : 0;
+    int pe=w->pe1+w->pe2,pb=w->pb1+w->pb2;
+    ADD_ELEMENT(i0+0,i0+0,fcos[pe],NMT_FLAT_ONE,1); //TE,TE
+    ADD_ELEMENT(i0+0,i0+1,fsin[pe],NMT_FLAT_ONE,-1); //TE,TB
+    ADD_ELEMENT(i0+1,i0+0,fsin[pb],NMT_FLAT_ONE,1); //TB,TE
+    ADD_ELEMENT(i0+1,i0+1,fcos[pb],NMT_FLAT_ONE,1); //TB,TB
+  }
+  if((w->ncls==4) || (w->ncls==7)) {
+    int i0=(w->ncls==7) ? 3 : 0;
+    int ip1,ip2,iq1,iq2;
+    int pure1[2]={w->pe1,w->pb1},pure2[2]={w->pe2,w->pb2};
+    if(w->ncls==7) {
+      pure1[0]=w->pe2; pure1[1]=w->pb2;
+    }
+    //For each field, the coupling between polarizations p and q is cos for p=q,
+    //-sin for E,B, and sin for B,E.
+    for(ip1=0;ip1<2;ip1++) {
+      for(ip2=0;ip2<2;ip2++) {
+	for(iq1=0;iq1<2;iq1++) {
+	  for(iq2=0;iq2<2;iq2++) {
+	    int t1=(ip1==iq1) ? fcos[pure1[ip1]] : fsin[pure1[ip1]];
+	    int t2=(ip2==iq2) ? fcos[pure2[ip2]] : fsin[pure2[ip2]];
+	    int sgn=((ip1<iq1) ? -1 : 1)*((ip2<iq2) ? -1 : 1);
+	    ADD_ELEMENT(i0+2*ip1+ip2,i0+2*iq1+iq2,t1,t2,sgn);
 	  }
 	}
       }
-    } //end omp for
-
-#pragma omp critical
-    {
-      for(iy1=0;iy1<w->ncls*w->bin->n_bands;iy1++) {
-	for(iy2=0;iy2<w->ncls*w->bin->n_bands;iy2++)
-	  w->coupling_matrix_binned[iy1][iy2]+=coup_binned_thr[iy1][iy2];
-	for(iy2=0;iy2<w->ncls*w->fs->n_ell;iy2++)
-	  w->coupling_matrix_unbinned[iy1][iy2]+=coup_unbinned_thr[iy1][iy2];
-      }
-    } //end omp critical
-
-    for(iy1=0;iy1<w->bin->n_bands*w->ncls;iy1++) {
-      free(coup_unbinned_thr[iy1]);
-      free(coup_binned_thr[iy1]);
     }
-    free(coup_unbinned_thr);
-    free(coup_binned_thr);
-  } //end omp parallel
+  }
+#undef ADD_ELEMENT
+
+  flouble *cs1[2]={cosarr1,sinarr1},*cs2[2]={cosarr2,sinarr2};
+  int nb2[2]={w->fs->n_ell,w->bin->n_bands};
+  int *i_b2[2]={i_ring,i_band_nocut};
+  flouble *coup[2],**coup_p=coup;
+  for(ii=0;ii<2;ii++)
+    coup[ii]=my_calloc(((long)nel)*w->bin->n_bands*nb2[ii],sizeof(flouble));
+  nmt_compute_couplings_flat(fs,1,&maskprod,cs1,cs2,spin_1==spin_2,kmodarr,beamprod,
+			     w->bin->n_bands,i_band,2,nb2,i_b2,nel,el,&coup_p);
+
+  for(ii=0;ii<nel;ii++) {
+    int ib1,ib2;
+    for(ib1=0;ib1<w->bin->n_bands;ib1++) {
+      long i0=((long)ii)*w->bin->n_bands+ib1;
+      for(ib2=0;ib2<nb2[0];ib2++)
+	w->coupling_matrix_unbinned[w->ncls*ib1+icl1[ii]][w->ncls*ib2+icl2[ii]]=coup[0][i0*nb2[0]+ib2];
+      for(ib2=0;ib2<nb2[1];ib2++)
+	w->coupling_matrix_binned[w->ncls*ib1+icl1[ii]][w->ncls*ib2+icl2[ii]]=coup[1][i0*nb2[1]+ib2];
+    }
+  }
+  free(coup[0]);
+  free(coup[1]);
 
 #pragma omp parallel default(none) \
   shared(w,fs)
@@ -538,6 +390,23 @@ nmt_workspace_flat *nmt_compute_coupling_matrix_flat(nmt_field_flat *fl1,nmt_fie
   return w;
 }
 
+// Linear combination of the Fourier coefficients of a set of templates
+static void combine_templates_flat(nmt_field_flat *fl,double *coeffs,fcomplex **alm_out)
+{
+  int it,im;
+  long ip,nmodes=fl->fs->ny*((long)(fl->fs->nx/2+1));
+  for(im=0;im<fl->nmaps;im++) {
+    fs_zero_alm(fl->fs,alm_out[im]);
+    for(it=0;it<fl->ntemp;it++) {
+      flouble c=coeffs[it];
+      fcomplex *alm=fl->a_temp[it][im];
+#pragma omp parallel for
+      for(ip=0;ip<nmodes;ip++)
+	alm_out[im][ip]+=c*alm[ip];
+    }
+  }
+}
+
 void nmt_compute_deprojection_bias_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,
 					nmt_binning_scheme_flat *bin,
 					flouble lmn_x,flouble lmx_x,flouble lmn_y,flouble lmx_y,
@@ -563,7 +432,6 @@ void nmt_compute_deprojection_bias_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,
   if(check_flatsky_infos(fl1->fs,fl2->fs))
     report_error(NMT_ERROR_CONSISTENT_RESO,"Can only correlate fields defined on the same pixels!\n");
 
-  //TODO: some terms (e.g. C^ab*SHT[w*g^j]) could be precomputed
   //TODO: if fl1=fl2 F2=F3
   //Allocate dummy maps and alms
   flouble **map_1_dum=my_malloc(fl1->nmaps*sizeof(flouble *));
@@ -579,120 +447,115 @@ void nmt_compute_deprojection_bias_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,
     alm_2_dum[ii]=dftw_malloc(fl2->fs->ny*(fl2->fs->nx/2+1)*sizeof(fcomplex));
   }
 
-  if(fl2->ntemp>0) {
-    int iti;
-    for(iti=0;iti<fl2->ntemp;iti++) {
-      int itj;
-      for(itj=0;itj<fl2->ntemp;itj++) {
-	int im1,im2;
-	double nij=gsl_matrix_get(fl2->matrix_M,iti,itj);
-	//w*g^j
-	for(im2=0;im2<fl2->nmaps;im2++)
-	  fs_map_product(fl2->fs,fl2->temp[itj][im2],fl2->mask,map_2_dum[im2]);
-	//DFT[w*g^j]
-	fs_map2alm(fl2->fs,1,fl2->spin,map_2_dum,alm_2_dum);
-	//C^ab*DFT[w*g^j]
-	for(im1=0;im1<fl1->nmaps;im1++) {
-	  fs_zero_alm(fl1->fs,alm_1_dum[im1]);
-	  for(im2=0;im2<fl2->nmaps;im2++)
-	    fs_alter_alm(fl2->fs,-1.,alm_2_dum[im2],alm_1_dum[im1],cl_proposal_f[im1*fl2->nmaps+im2],1);
-	}
-	//DFT^-1[C^ab*DFT[w*g^j]]
-	fs_alm2map(fl1->fs,1,fl1->spin,map_1_dum,alm_1_dum);
-	//DFT[v*DFT^-1[C^ab*DFT[w*g^j]]]
-	purify_generic_flat(fl1,fl1->mask,fl1->a_mask,map_1_dum,alm_1_dum);
-	//Sum_m(DFT[v*DFT^-1[C^ab*DFT[w*g^j]]]*g^i*)/(2l+1)
-	fs_alm2cl(fl1->fs,bin,alm_1_dum,fl2->a_temp[iti],fl1->spin,fl2->spin,cl_dum,
-		  lmn_x,lmx_x,lmn_y,lmx_y);
-	for(im1=0;im1<nspec;im1++) {
-	  for(ip=0;ip<bin->n_bands;ip++)
-	    cl_bias[im1][ip]-=cl_dum[im1][ip]*nij;
-	}
+  //Combinations of templates
+  fcomplex **alm_1_comb=my_malloc(fl1->nmaps*sizeof(fcomplex *));
+  for(ii=0;ii<fl1->nmaps;ii++)
+    alm_1_comb[ii]=dftw_malloc(fl1->fs->ny*(fl1->fs->nx/2+1)*sizeof(fcomplex));
+  fcomplex **alm_2_comb=my_malloc(fl2->nmaps*sizeof(fcomplex *));
+  for(ii=0;ii<fl2->nmaps;ii++)
+    alm_2_comb[ii]=dftw_malloc(fl2->fs->ny*(fl2->fs->nx/2+1)*sizeof(fcomplex));
+  double *coeffs=my_malloc((NMT_MAX(fl1->ntemp,fl2->ntemp)+1)*sizeof(double));
+
+  int iti,itj,im1,im2;
+  flouble *mat_prod=NULL; //Int[f^iT*v*DFT^-1[C^ab*DFT[w*g^j]]]
+  if((fl1->ntemp>0) && (fl2->ntemp>0))
+    mat_prod=my_calloc(fl1->ntemp*fl2->ntemp,sizeof(flouble));
+
+  for(itj=0;itj<fl2->ntemp;itj++) {
+    //w*g^j
+    for(im2=0;im2<fl2->nmaps;im2++)
+      fs_map_product(fl2->fs,fl2->temp[itj][im2],fl2->mask,map_2_dum[im2]);
+    //DFT[w*g^j]
+    fs_map2alm(fl2->fs,1,fl2->spin,map_2_dum,alm_2_dum);
+    //C^ab*DFT[w*g^j]
+    for(im1=0;im1<fl1->nmaps;im1++) {
+      fs_zero_alm(fl1->fs,alm_1_dum[im1]);
+      for(im2=0;im2<fl2->nmaps;im2++)
+	fs_alter_alm(fl2->fs,-1.,alm_2_dum[im2],alm_1_dum[im1],cl_proposal_f[im1*fl2->nmaps+im2],1);
+    }
+    //DFT^-1[C^ab*DFT[w*g^j]]
+    fs_alm2map(fl1->fs,1,fl1->spin,map_1_dum,alm_1_dum);
+    if(mat_prod!=NULL) {
+      flouble *map_prod=dftw_malloc(fl1->npix*sizeof(flouble));
+      for(im1=0;im1<fl1->nmaps;im1++) {
+	fs_map_product(fl1->fs,map_1_dum[im1],fl1->mask,map_prod);
+	for(iti=0;iti<fl1->ntemp;iti++)
+	  mat_prod[iti*fl2->ntemp+itj]+=fs_map_dot(fl1->fs,map_prod,fl1->temp[iti][im1]);
       }
+      dftw_free(map_prod);
+    }
+    //DFT[v*DFT^-1[C^ab*DFT[w*g^j]]]
+    purify_generic_flat(fl1,fl1->mask,fl1->a_mask,map_1_dum,alm_1_dum);
+    //Sum_im(DFT[v*DFT^-1[C^ab*DFT[w*g^j]]]*N_ij*g^i*)/(2l+1)
+    for(iti=0;iti<fl2->ntemp;iti++)
+      coeffs[iti]=gsl_matrix_get(fl2->matrix_M,iti,itj);
+    combine_templates_flat(fl2,coeffs,alm_2_comb);
+    fs_alm2cl(fl1->fs,bin,alm_1_dum,alm_2_comb,fl1->spin,fl2->spin,cl_dum,
+	      lmn_x,lmx_x,lmn_y,lmx_y);
+    for(im1=0;im1<nspec;im1++) {
+      for(ip=0;ip<bin->n_bands;ip++)
+	cl_bias[im1][ip]-=cl_dum[im1][ip];
     }
   }
 
-  if(fl1->ntemp>0) {
-    int iti;
-    for(iti=0;iti<fl1->ntemp;iti++) {
-      int itj;
-      for(itj=0;itj<fl1->ntemp;itj++) {
-	int im1,im2;
-	double mij=gsl_matrix_get(fl1->matrix_M,iti,itj);
-	//v*f^j
-	for(im1=0;im1<fl1->nmaps;im1++)
-	  fs_map_product(fl1->fs,fl1->temp[itj][im1],fl1->mask,map_1_dum[im1]);
-	//DFT[v*f^j]
-	fs_map2alm(fl1->fs,1,fl1->spin,map_1_dum,alm_1_dum);
-	//C^abT*DFT[v*f^j]
-	for(im2=0;im2<fl2->nmaps;im2++) {
-	  fs_zero_alm(fl2->fs,alm_2_dum[im2]);
-	  for(im1=0;im1<fl1->nmaps;im1++)
-	    fs_alter_alm(fl1->fs,-1.,alm_1_dum[im1],alm_2_dum[im2],cl_proposal_f[im1*fl2->nmaps+im2],1);
-	}
-	//DFT^-1[C^abT*DFT[v*f^j]]
-	fs_alm2map(fl2->fs,1,fl2->spin,map_2_dum,alm_2_dum);
-	//DFT[w*DFT^-1[C^abT*DFT[v*f^j]]]
-	purify_generic_flat(fl2,fl2->mask,fl2->a_mask,map_2_dum,alm_2_dum);
-	//Sum_m(f^i*DFT[w*DFT^-1[C^abT*DFT[v*f^j]]]^*)/(2l+1)
-	fs_alm2cl(fl1->fs,bin,fl1->a_temp[iti],alm_2_dum,fl1->spin,fl2->spin,cl_dum,
-		  lmn_x,lmx_x,lmn_y,lmx_y);
-	for(im1=0;im1<nspec;im1++) {
-	  for(ip=0;ip<bin->n_bands;ip++)
-	    cl_bias[im1][ip]-=cl_dum[im1][ip]*mij;
-	}
-      }
+  for(itj=0;itj<fl1->ntemp;itj++) {
+    //v*f^j
+    for(im1=0;im1<fl1->nmaps;im1++)
+      fs_map_product(fl1->fs,fl1->temp[itj][im1],fl1->mask,map_1_dum[im1]);
+    //DFT[v*f^j]
+    fs_map2alm(fl1->fs,1,fl1->spin,map_1_dum,alm_1_dum);
+    //C^abT*DFT[v*f^j]
+    for(im2=0;im2<fl2->nmaps;im2++) {
+      fs_zero_alm(fl2->fs,alm_2_dum[im2]);
+      for(im1=0;im1<fl1->nmaps;im1++)
+	fs_alter_alm(fl1->fs,-1.,alm_1_dum[im1],alm_2_dum[im2],cl_proposal_f[im1*fl2->nmaps+im2],1);
+    }
+    //DFT^-1[C^abT*DFT[v*f^j]]
+    fs_alm2map(fl2->fs,1,fl2->spin,map_2_dum,alm_2_dum);
+    //DFT[w*DFT^-1[C^abT*DFT[v*f^j]]]
+    purify_generic_flat(fl2,fl2->mask,fl2->a_mask,map_2_dum,alm_2_dum);
+    //Sum_im(M_ij*f^i*DFT[w*DFT^-1[C^abT*DFT[v*f^j]]]^*)/(2l+1)
+    for(iti=0;iti<fl1->ntemp;iti++)
+      coeffs[iti]=gsl_matrix_get(fl1->matrix_M,iti,itj);
+    combine_templates_flat(fl1,coeffs,alm_1_comb);
+    fs_alm2cl(fl1->fs,bin,alm_1_comb,alm_2_dum,fl1->spin,fl2->spin,cl_dum,
+	      lmn_x,lmx_x,lmn_y,lmx_y);
+    for(im1=0;im1<nspec;im1++) {
+      for(ip=0;ip<bin->n_bands;ip++)
+	cl_bias[im1][ip]-=cl_dum[im1][ip];
     }
   }
 
-  if((fl1->ntemp>0) && (fl2->ntemp>0)) {
-    int iti,itj,itp,itq,im1,im2;
-    flouble *mat_prod=my_calloc(fl1->ntemp*fl2->ntemp,sizeof(flouble));
-    for(itj=0;itj<fl1->ntemp;itj++) {
-      for(itq=0;itq<fl2->ntemp;itq++) {
-	//w*g^q
-	for(im2=0;im2<fl2->nmaps;im2++)
-	  fs_map_product(fl2->fs,fl2->temp[itq][im2],fl2->mask,map_2_dum[im2]);
-	//DFT[w*g^q]
-	fs_map2alm(fl2->fs,1,fl2->spin,map_2_dum,alm_2_dum);
-	//C^ab*DFT[w*g^q]
-	for(im1=0;im1<fl1->nmaps;im1++) {
-	  fs_zero_alm(fl1->fs,alm_1_dum[im1]);
-	  for(im2=0;im2<fl2->nmaps;im2++)
-	    fs_alter_alm(fl2->fs,-1.,alm_2_dum[im2],alm_1_dum[im1],cl_proposal_f[im1*fl2->nmaps+im2],1);
-	}
-	//DFT^-1[C^ab*DFT[w*g^q]]
-	fs_alm2map(fl1->fs,1,fl1->spin,map_1_dum,alm_1_dum);
-	for(im1=0;im1<fl1->nmaps;im1++) {
-	  //v*DFT^-1[C^ab*DFT[w*g^q]]
-	  fs_map_product(fl1->fs,map_1_dum[im1],fl1->mask,map_1_dum[im1]);
-	  //Int[f^jT*v*DFT^-1[C^ab*DFT[w*g^q]]]
-	  mat_prod[itj*fl2->ntemp+itq]+=fs_map_dot(fl1->fs,map_1_dum[im1],fl1->temp[itj][im1]);
-	}
-      }
-    }
-
-    for(iti=0;iti<fl1->ntemp;iti++) {
-      for(itp=0;itp<fl2->ntemp;itp++) {
-	//Sum_m(f^i*g^p*)/(2l+1)
-	fs_alm2cl(fl1->fs,bin,fl1->a_temp[iti],fl2->a_temp[itp],fl1->spin,fl2->spin,cl_dum,
-		  lmn_x,lmx_x,lmn_y,lmx_y);
+  if(mat_prod!=NULL) {
+    int itp,itq;
+    for(itp=0;itp<fl2->ntemp;itp++) {
+      //Sum_im(Sum_jq(M_ij*prod_jq*N_qp)*f^i*g^p*)/(2l+1)
+      for(iti=0;iti<fl1->ntemp;iti++) {
+	coeffs[iti]=0;
 	for(itj=0;itj<fl1->ntemp;itj++) {
 	  double mij=gsl_matrix_get(fl1->matrix_M,iti,itj);
-	  for(itq=0;itq<fl2->ntemp;itq++) {
-	    double npq=gsl_matrix_get(fl2->matrix_M,itp,itq);
-	    for(im1=0;im1<nspec;im1++) {
-	      for(ip=0;ip<bin->n_bands;ip++)
-		cl_bias[im1][ip]+=cl_dum[im1][ip]*mat_prod[itj*fl2->ntemp+itq]*mij*npq;
-	    }
-	  }
+	  for(itq=0;itq<fl2->ntemp;itq++)
+	    coeffs[iti]+=mij*mat_prod[itj*fl2->ntemp+itq]*gsl_matrix_get(fl2->matrix_M,itp,itq);
 	}
       }
+      combine_templates_flat(fl1,coeffs,alm_1_comb);
+      fs_alm2cl(fl1->fs,bin,alm_1_comb,fl2->a_temp[itp],fl1->spin,fl2->spin,cl_dum,
+		lmn_x,lmx_x,lmn_y,lmx_y);
+      for(im1=0;im1<nspec;im1++) {
+	for(ip=0;ip<bin->n_bands;ip++)
+	  cl_bias[im1][ip]+=cl_dum[im1][ip];
+      }
     }
-
     free(mat_prod);
   }
 
+  free(coeffs);
+  for(ii=0;ii<fl1->nmaps;ii++)
+    dftw_free(alm_1_comb[ii]);
+  free(alm_1_comb);
+  for(ii=0;ii<fl2->nmaps;ii++)
+    dftw_free(alm_2_comb[ii]);
+  free(alm_2_comb);
   for(ii=0;ii<fl1->nmaps;ii++) {
     dftw_free(map_1_dum[ii]);
     dftw_free(alm_1_dum[ii]);

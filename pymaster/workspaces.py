@@ -35,6 +35,7 @@ class NmtWorkspace(object):
             <https://arxiv.org/abs/2010.14344>`_ will be used.
             In that case, this quantity corresponds to
             :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper.
+            Note that this is not faster than the exact calculation.
         l_exact (:obj:`int`): If ``l_toeplitz>0``, it corresponds to
             :math:`\\ell_{\\rm exact}` in Fig. 3 of the paper.
             Ignored if ``l_toeplitz<=0``.
@@ -44,9 +45,6 @@ class NmtWorkspace(object):
         fname (:obj:`str`): Input file name. If not `None`, this
             workspace will be initialised from file, and the values
             of ``fl1``, ``fl2``, and ``bin`` will be ignored.
-        read_unbinned_MCM (:obj:`bool`): If ``False``, the unbinned
-            mode-coupling matrix will not be read. This can save
-            significant IO time.
         normalization (:obj:`str`): Normalization convention to use for
             the bandpower window functions. Two options supported:
             `'MASTER'` (default) corresponds to the standard inversion
@@ -131,6 +129,7 @@ class NmtWorkspace(object):
                 <https://arxiv.org/abs/2010.14344>`_ will be used.
                 In that case, this quantity corresponds to
                 :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper.
+                Note that this is not faster than the exact calculation.
             l_exact (:obj:`int`): If ``l_toeplitz>0``, it corresponds to
                 :math:`\\ell_{\\rm exact}` in Fig. 3 of the paper.
                 Ignored if ``l_toeplitz<=0``.
@@ -290,41 +289,28 @@ class NmtWorkspace(object):
     def _get_mcm_anisotropic(self, aniso1, aniso2, pclm_00,
                              pclm_0e, pclm_0b, pclm_e0, pclm_b0,
                              pclm_ee, pclm_eb, pclm_be, pclm_bb):
-        sg00 = 1
-        m00 = mst.get_general_coupling_matrix(
-            pclm_00*sg00, self.spin1, self.spin2,
-            self.spin1, self.spin2, parity="both")
-        m0e = m0b = me0 = mb0 = mee = meb = mbe = mbb = 0*m00
+        def coupling(pcl, s1, s2):
+            return mst.get_general_coupling_matrix(
+                pcl, s1, s2, self.spin1, self.spin2,
+                parity="both", lmax=self.lmax)
+
+        s1, s2 = self.spin1, self.spin2
+        m00 = coupling(pclm_00, s1, s2)
+        m0e = m0b = me0 = mb0 = mee = meb = mbe = mbb = np.zeros(2)
         if aniso2:
-            sg0s = (-1)**self.spin2
-            m0e = mst.get_general_coupling_matrix(
-                pclm_0e*sg0s, self.spin1, -self.spin2,
-                self.spin1, self.spin2, parity="both")
-            m0b = mst.get_general_coupling_matrix(
-                pclm_0b*sg0s, self.spin1, -self.spin2,
-                self.spin1, self.spin2, parity="both")
+            sg0s = (-1)**s2
+            m0e = coupling(pclm_0e*sg0s, s1, -s2)
+            m0b = coupling(pclm_0b*sg0s, s1, -s2)
         if aniso1:
-            sgs0 = (-1)**self.spin1
-            me0 = mst.get_general_coupling_matrix(
-                pclm_e0*sgs0, -self.spin1, self.spin2,
-                self.spin1, self.spin2, parity="both")
-            mb0 = mst.get_general_coupling_matrix(
-                pclm_b0*sgs0, self.spin1, -self.spin2,
-                self.spin1, self.spin2, parity="both")
+            sgs0 = (-1)**s1
+            me0 = coupling(pclm_e0*sgs0, -s1, s2)
+            mb0 = coupling(pclm_b0*sgs0, -s1, s2)
         if aniso1 and aniso2:
-            sgss = (-1)**(self.spin1+self.spin2)
-            mee = mst.get_general_coupling_matrix(
-                pclm_ee*sgss, -self.spin1, -self.spin2,
-                self.spin1, self.spin2, parity="both")
-            meb = mst.get_general_coupling_matrix(
-                pclm_eb*sgss, -self.spin1, -self.spin2,
-                self.spin1, self.spin2, parity="both")
-            mbe = mst.get_general_coupling_matrix(
-                pclm_be*sgss, -self.spin1, -self.spin2,
-                self.spin1, self.spin2, parity="both")
-            mbb = mst.get_general_coupling_matrix(
-                pclm_bb*sgss, -self.spin1, -self.spin2,
-                self.spin1, self.spin2, parity="both")
+            sgss = (-1)**(s1+s2)
+            mee = coupling(pclm_ee*sgss, -s1, -s2)
+            meb = coupling(pclm_eb*sgss, -s1, -s2)
+            mbe = coupling(pclm_be*sgss, -s1, -s2)
+            mbb = coupling(pclm_bb*sgss, -s1, -s2)
 
         mcm = np.zeros([self.lmax+1, self.ncls,
                         self.lmax+1, self.ncls])
@@ -370,43 +356,38 @@ class NmtWorkspace(object):
                                         l_toeplitz=self.l_toeplitz,
                                         l_exact=self.l_exact,
                                         dl_band=self.dl_band)
-        ls = np.arange(self.lmax+1)
-        ipe1 = int(self.pure_e1)
-        ipb1 = int(self.pure_b1)
-        ipe2 = int(self.pure_e2)
-        ipb2 = int(self.pure_b2)
-        sign = (-1)**(self.spin1+self.spin2)
-
-        mcm = np.zeros([self.lmax+1, self.ncls,
-                        self.lmax+1, self.ncls])
-        lfac = (2*ls+1)[None, :]
+        lfac = 2*np.arange(self.lmax+1)+1
         if self.ncls == 1:
-            sign = 1
-            mcm[:, 0, :, 0] = d['00']*lfac*sign
-        elif self.ncls == 2:
-            mcm[:, 0, :, 0] = d['0s'][ipe1+ipe2]*lfac*sign
-            mcm[:, 1, :, 1] = d['0s'][ipb1+ipb2]*lfac*sign
-        elif self.ncls == 4:
-            mcm[:, 0, :, 0] = d['pp'][ipe1+ipe2]*lfac*sign
-            mcm[:, 1, :, 1] = d['pp'][ipe1+ipb2]*lfac*sign
-            mcm[:, 2, :, 2] = d['pp'][ipb1+ipe2]*lfac*sign
-            mcm[:, 3, :, 3] = d['pp'][ipb1+ipb2]*lfac*sign
-            mcm[:, 0, :, 3] = d['mm'][ipe1+ipe2]*lfac*sign
-            mcm[:, 1, :, 2] = -d['mm'][ipe1+ipb2]*lfac*sign
-            mcm[:, 2, :, 1] = -d['mm'][ipb1+ipe2]*lfac*sign
-            mcm[:, 3, :, 0] = d['mm'][ipb1+ipb2]*lfac*sign
-        elif self.ncls == 7:
-            mcm[:, 0, :, 0] = d['00']*lfac
-            mcm[:, 1, :, 1] = d['0s'][ipe2]*lfac*sign
-            mcm[:, 2, :, 2] = d['0s'][ipb2]*lfac*sign
-            mcm[:, 3, :, 3] = d['pp'][ipe2+ipe2]*lfac
-            mcm[:, 4, :, 4] = d['pp'][ipe2+ipb2]*lfac
-            mcm[:, 5, :, 5] = d['pp'][ipb2+ipe2]*lfac
-            mcm[:, 6, :, 6] = d['pp'][ipb2+ipb2]*lfac
-            mcm[:, 3, :, 6] = d['mm'][ipe2+ipe2]*lfac
-            mcm[:, 4, :, 5] = -d['mm'][ipe2+ipb2]*lfac
-            mcm[:, 5, :, 4] = -d['mm'][ipb2+ipe2]*lfac
-            mcm[:, 6, :, 3] = d['mm'][ipb2+ipb2]*lfac
+            d['00'] *= lfac
+            return d['00']
+
+        # Scale directly into the output. A single temporary matrix at
+        # lmax=8000 would otherwise take another 0.5 GB.
+        mcm = np.zeros([self.lmax+1, self.ncls, self.lmax+1, self.ncls])
+        pure1 = [int(self.pure_e1), int(self.pure_b1)]
+        pure2 = [int(self.pure_e2), int(self.pure_b2)]
+        sign = (-1)**(self.spin1+self.spin2)
+        if self.is_teb:
+            np.multiply(d['00'], lfac, out=mcm[:, 0, :, 0])
+        if self.ncls in (2, 7):
+            start = 1 if self.is_teb else 0
+            for i in range(2):
+                j = start+i
+                np.multiply(d['0s'][pure1[i]+pure2[i]], sign*lfac,
+                            out=mcm[:, j, :, j])
+        if self.ncls in (4, 7):
+            start = 3 if self.is_teb else 0
+            if self.is_teb:
+                pure1 = pure2
+                sign = 1
+            for i in range(4):
+                ip = pure1[i//2]+pure2[i % 2]
+                j = start+i
+                np.multiply(d['pp'][ip], sign*lfac, out=mcm[:, j, :, j])
+                if not ip:  # Purification eliminates odd-parity mixing
+                    fac = -sign if i in (1, 2) else sign
+                    np.multiply(d['mm'][ip], fac*lfac,
+                                out=mcm[:, j, :, start+3-i])
         return mcm.reshape([self.ncls*(self.lmax+1),
                             self.ncls*(self.lmax+1)])
 
@@ -433,6 +414,7 @@ class NmtWorkspace(object):
                 <https://arxiv.org/abs/2010.14344>`_ will be used.
                 In that case, this quantity corresponds to
                 :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper.
+                Note that this is not faster than the exact calculation.
             l_exact (:obj:`int`): If ``l_toeplitz>0``, it corresponds to
                 :math:`\\ell_{\\rm exact}` in Fig. 3 of the paper.
                 Ignored if ``l_toeplitz<=0``.
@@ -594,6 +576,7 @@ class NmtWorkspace(object):
                 names=['L', 'BEAM1', 'BEAM2'],
                 extname='BEAMS')
         # Write mask PCL
+        ls = np.arange(self.lmax_mask+1, dtype=np.int32)
         f.write([ls, self.pcl_mask],
                 names=['L', 'PCL_MASKS'],
                 extname='PCL_MASKS')
@@ -1156,9 +1139,6 @@ def deprojection_bias(f1, f2, cl_guess, n_iter=None):
 
     # Compute ff part
     if f1.n_temp > 0:
-        pcl_ff = np.zeros((f1.n_temp, f1.n_temp,
-                           f1.nmaps, f2.nmaps,
-                           f1.ainfo.lmax+1))
         for ij, tj in enumerate(f1.temp):
             # SHT(v*fj)
             ftild_j = ut.map2alm(tj*f1.mask[None, :], f1.spin,
@@ -1174,23 +1154,14 @@ def deprojection_bias(f1, f2, cl_guess, n_iter=None):
                                  f2.ainfo)
             # SHT[w*SHT^-1[C^ba*SHT[v*fj]]]
             ftild_j = purify_if_needed(f2, ftild_j)
-            for ii, f_i in enumerate(f1.alm_temp):
-                clij = np.array([[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                                  for a2 in ftild_j]
-                                 for a1 in f_i])
-                pcl_ff[ii, ij, :, :, :] = clij
-        clb -= np.einsum('ij,ijklm', f1.iM, pcl_ff)
+            # Sum_i iM_ij PCL[f_i, ftild_j]
+            f_i = ut._combine_alms(f1.iM[:, ij], f1.alm_temp)
+            clb -= ut._alm2cl_all(f_i, ftild_j, f1.ainfo.lmax)
 
     # Compute gg part and fg part
     if f2.n_temp > 0:
-        pcl_gg = np.zeros((f2.n_temp, f2.n_temp,
-                           f1.nmaps, f2.nmaps,
-                           f1.ainfo.lmax+1))
         if f1.n_temp > 0:
             prod_fg = np.zeros((f1.n_temp, f2.n_temp))
-            pcl_fg = np.zeros((f1.n_temp, f2.n_temp,
-                               f1.nmaps, f2.nmaps,
-                               f1.ainfo.lmax+1))
 
         for ij, tj in enumerate(f2.temp):
             # SHT(w*gj)
@@ -1207,30 +1178,22 @@ def deprojection_bias(f1, f2, cl_guess, n_iter=None):
                                  f1.ainfo)
             if f1.n_temp > 0:
                 # Int[f^i*v*SHT^-1[C^ab*SHT[w*gj]]]
-                for ii, ti in enumerate(f1.temp):
-                    prod_fg[ii, ij] = f1.minfo.si.dot_map(
-                        ti, gtild_j*f1.mask[None, :])
+                prod_fg[:, ij] = f1.minfo.si.dot_maps(
+                    [gtild_j*f1.mask[None, :]], f1.temp)[0]
 
             # SHT[v*SHT^-1[C^ab*SHT[w*gj]]]
             gtild_j = purify_if_needed(f1, gtild_j)
 
-            # PCL[g_i, gtild_j]
-            for ii, g_i in enumerate(f2.alm_temp):
-                clij = np.array([[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                                  for a2 in g_i]
-                                 for a1 in gtild_j])
-                pcl_gg[ii, ij, :, :, :] = clij
+            # Sum_i iM_ij PCL[g_i, gtild_j]
+            g_i = ut._combine_alms(f2.iM[:, ij], f2.alm_temp)
+            clb -= ut._alm2cl_all(gtild_j, g_i, f1.ainfo.lmax)
 
-        clb -= np.einsum('ij,ijklm', f2.iM, pcl_gg)
         if f1.n_temp > 0:
-            # PCL[f_i, g_j]
-            pcl_fg = np.array([[[[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                                  for a2 in gj]
-                                 for a1 in fi]
-                                for gj in f2.alm_temp]
-                               for fi in f1.alm_temp])
-            clb += np.einsum('ij,rs,jr,isklm',
-                             f1.iM, f2.iM, prod_fg, pcl_fg)
+            # Sum_ij coeff_ij PCL[f_i, g_j]
+            coeff = f1.iM @ prod_fg @ f2.iM
+            for ij, g_j in enumerate(f2.alm_temp):
+                f_i = ut._combine_alms(coeff[:, ij], f1.alm_temp)
+                clb += ut._alm2cl_all(f_i, g_j, f1.ainfo.lmax)
     return clb.reshape(pcl_shape)
 
 
@@ -1271,32 +1234,24 @@ def uncorr_noise_deprojection_bias(f1, map_var, n_iter=None):
     clb = np.zeros((f1.nmaps, f1.nmaps, f1.ainfo.lmax+1))
 
     # First term in Eq. 39 of the NaMaster paper
-    pcl_ff = np.zeros((f1.n_temp, f1.n_temp,
-                       f1.nmaps, f1.nmaps,
-                       f1.ainfo.lmax+1))
     for j, fj in enumerate(f1.temp):
         # SHT(v^2 sig^2 f_j)
         fj_v_s = ut.map2alm(fj*(f1.mask**2*sig2)[None, :], f1.spin,
                             f1.minfo, f1.ainfo, n_iter=n_iter)
-        for i, fi in enumerate(f1.alm_temp):
-            cl = np.array([[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                            for a1 in fi]
-                           for a2 in fj_v_s])
-            pcl_ff[i, j, :, :, :] = cl
-    clb -= 2*np.einsum('ij,ijklm', f1.iM, pcl_ff)
+        # Sum_i iM_ij PCL[f_i, SHT(v^2 sig^2 f_j)]
+        fi = ut._combine_alms(f1.iM[:, j], f1.alm_temp)
+        clb -= 2*ut._alm2cl_all(fj_v_s, fi, f1.ainfo.lmax)
 
     # Second term in Eq. 39 of the namaster paper
-    # PCL(fi, fs)
-    pcl_ff = np.array([[[[hp.alm2cl(a1, a2, lmax=f1.ainfo.lmax)
-                          for a2 in fs]
-                         for a1 in fi]
-                        for fs in f1.alm_temp]
-                       for fi in f1.alm_temp])
     # Int[fj * fr * v^2 * sig^2]
-    prod_ff = np.array([[
-        f1.minfo.si.dot_map(fj, fr*(f1.mask**2*sig2)[None, :])
-        for fr in f1.temp] for fj in f1.temp])
-    clb += np.einsum('ij,rs,jr,isklm', f1.iM, f1.iM, prod_ff, pcl_ff)
+    prod_ff = np.array([
+        f1.minfo.si.dot_maps([fj*(f1.mask**2*sig2)[None, :]], f1.temp)[0]
+        for fj in f1.temp])
+    # Sum_is coeff_is PCL(fi, fs)
+    coeff = f1.iM @ prod_ff @ f1.iM
+    for s, fs in enumerate(f1.alm_temp):
+        fi = ut._combine_alms(coeff[:, s], f1.alm_temp)
+        clb += ut._alm2cl_all(fi, fs, f1.ainfo.lmax)
 
     return clb.reshape(pcl_shape)
 
@@ -1464,6 +1419,7 @@ def compute_full_master(f1, f2, b=None, cl_noise=None, cl_guess=None,
             <https://arxiv.org/abs/2010.14344>`_ will be used.
             In that case, this quantity corresponds to
             :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper.
+            Note that this is not faster than the exact calculation.
         l_exact (:obj:`int`): If ``l_toeplitz>0``, it corresponds to
             :math:`\\ell_{\\rm exact}` in Fig. 3 of the paper.
             Ignored if ``l_toeplitz<=0``.

@@ -12,16 +12,13 @@ static fcomplex *product_and_transform(nmt_flatsky_info *fs,flouble *m1,flouble 
   return cm12;
 }
   
-static nmt_binning_scheme_flat *nmt_bins_copy(nmt_binning_scheme_flat *b_or)
+static int same_binning(nmt_binning_scheme_flat *a,nmt_binning_scheme_flat *b)
 {
-  nmt_binning_scheme_flat *b=my_malloc(sizeof(nmt_binning_scheme_flat));
-  b->n_bands=b_or->n_bands;
-  b->ell_0_list=my_malloc(b->n_bands*sizeof(flouble));
-  memcpy(b->ell_0_list,b_or->ell_0_list,b->n_bands*sizeof(flouble));
-  b->ell_f_list=my_malloc(b->n_bands*sizeof(flouble));
-  memcpy(b->ell_f_list,b_or->ell_f_list,b->n_bands*sizeof(flouble));
-
-  return b;
+  if(a->n_bands!=b->n_bands) return 0;
+  for(int i=0;i<a->n_bands;i++)
+    if(a->ell_0_list[i]!=b->ell_0_list[i] || a->ell_f_list[i]!=b->ell_f_list[i])
+      return 0;
+  return 1;
 }
 
 nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt_field_flat *fla2,
@@ -31,17 +28,16 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
 {
   int ii;
   
-  if((fla1->fs->nx!=fla2->fs->nx) || (fla1->fs->ny!=fla2->fs->ny) ||
-     (fla1->fs->nx!=flb1->fs->nx) || (fla1->fs->ny!=flb1->fs->ny) ||     
-     (fla1->fs->nx!=flb2->fs->nx) || (fla1->fs->ny!=flb2->fs->ny))
-    report_error(NMT_ERROR_COVAR,"Can't compute covariance for fields with different resolutions\n");
   nmt_flatsky_info *fs=fla1->fs;
-  if(ba->n_bands!=bb->n_bands)
+  if(check_flatsky_infos(fs,fla2->fs) || check_flatsky_infos(fs,flb1->fs) ||
+     check_flatsky_infos(fs,flb2->fs))
+    report_error(NMT_ERROR_COVAR,"Can't compute covariance for fields on different pixels\n");
+  if(!same_binning(ba,bb))
     report_error(NMT_ERROR_COVAR,"Can't compute covariance for different binning schemes\n");
 
   nmt_covar_workspace_flat *cw=my_malloc(sizeof(nmt_covar_workspace_flat));
 
-  cw->bin=nmt_bins_copy(ba);
+  cw->bin=nmt_bins_flat_create(ba->n_bands,ba->ell_0_list,ba->ell_f_list);
   cw->xi00_1122=my_malloc(cw->bin->n_bands*sizeof(flouble *));
   cw->xi00_1221=my_malloc(cw->bin->n_bands*sizeof(flouble *));
   cw->xi02_1122=my_malloc(cw->bin->n_bands*sizeof(flouble *));
@@ -70,17 +66,16 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
   fcomplex *cm_a2b2=product_and_transform(fs,fla2->mask,flb2->mask);
 
   //Compute squared-mask power spectra
-  int *i_band,*i_band_nocut;
+  int *i_band;
   flouble *cl_mask_1122=my_malloc(fs->npix*sizeof(double));
   flouble *cl_mask_1221=my_malloc(fs->npix*sizeof(double));
   flouble *cosarr=dftw_malloc(fs->npix*sizeof(double));
   flouble *sinarr=dftw_malloc(fs->npix*sizeof(double));
   i_band=my_malloc(fs->npix*sizeof(int));
-  i_band_nocut=my_malloc(fs->npix*sizeof(int));
 
 #pragma omp parallel default(none)			\
   shared(cw,fs,cm_a1b1,cm_a1b2,cm_a2b1,cm_a2b2,n_cells)	\
-  shared(i_band_nocut,i_band,cl_mask_1122,cl_mask_1221)	\
+  shared(i_band,cl_mask_1122,cl_mask_1221)	\
   shared(cosarr,sinarr)
   {
     flouble dkx=2*M_PI/fs->lx;
@@ -108,7 +103,9 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
 	  kx=-(fs->nx-ix1)*dkx;
 	  ix_here=fs->nx-ix1;
 	}
-	index_here=ix_here+(fs->nx/2+1)*iy1;
+	// The real FFT stores only kx>=0. For negative kx reflect both axes.
+	int iy_here=(ix_here==ix1 || iy1==0) ? iy1 : fs->ny-iy1;
+	index_here=ix_here+(fs->nx/2+1)*iy_here;
 	
 	cl_mask_1122[index]=(creal(cm_a1b1[index_here])*creal(cm_a2b2[index_here])+
 			     cimag(cm_a1b1[index_here])*cimag(cm_a2b2[index_here]));
@@ -123,7 +120,6 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
 	}
 	else
 	  i_band[index]=-1;
-	i_band_nocut[index]=ik;
 	if(kmod>0) {
 	  c=kx/kmod;
 	  s=ky/kmod;
@@ -151,102 +147,28 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
   dftw_free(cm_a2b2);
 
   //Compute Xis
-#pragma omp parallel default(none)			\
-  shared(fs,i_band,cw,cl_mask_1122,cl_mask_1221)	\
-  shared(cosarr,sinarr)
-  {
-    int iy1,ix1,ix2,iy2;
-
-    flouble **xi00_1122=my_malloc(cw->bin->n_bands*sizeof(flouble *));
-    flouble **xi00_1221=my_malloc(cw->bin->n_bands*sizeof(flouble *));
-    flouble **xi02_1122=my_malloc(cw->bin->n_bands*sizeof(flouble *));
-    flouble **xi02_1221=my_malloc(cw->bin->n_bands*sizeof(flouble *));
-    flouble **xi22p_1122=my_malloc(cw->bin->n_bands*sizeof(flouble *));
-    flouble **xi22p_1221=my_malloc(cw->bin->n_bands*sizeof(flouble *));
-    flouble **xi22m_1122=my_malloc(cw->bin->n_bands*sizeof(flouble *));
-    flouble **xi22m_1221=my_malloc(cw->bin->n_bands*sizeof(flouble *));
-    for(iy1=0;iy1<cw->bin->n_bands;iy1++) {
-      xi00_1122[iy1]=my_calloc(cw->bin->n_bands,sizeof(flouble));
-      xi00_1221[iy1]=my_calloc(cw->bin->n_bands,sizeof(flouble));
-      xi02_1122[iy1]=my_calloc(cw->bin->n_bands,sizeof(flouble));
-      xi02_1221[iy1]=my_calloc(cw->bin->n_bands,sizeof(flouble));
-      xi22p_1122[iy1]=my_calloc(cw->bin->n_bands,sizeof(flouble));
-      xi22p_1221[iy1]=my_calloc(cw->bin->n_bands,sizeof(flouble));
-      xi22m_1122[iy1]=my_calloc(cw->bin->n_bands,sizeof(flouble));
-      xi22m_1221[iy1]=my_calloc(cw->bin->n_bands,sizeof(flouble));
+  nmt_flat_element el[4]={{NMT_FLAT_ONE,NMT_FLAT_ONE,1},
+			  {NMT_FLAT_COS,NMT_FLAT_ONE,1},
+			  {NMT_FLAT_COS,NMT_FLAT_COS,1},
+			  {NMT_FLAT_SIN,NMT_FLAT_SIN,1}};
+  flouble **xis_all[2][4]={{cw->xi00_1122,cw->xi02_1122,cw->xi22p_1122,cw->xi22m_1122},
+			   {cw->xi00_1221,cw->xi02_1221,cw->xi22p_1221,cw->xi22m_1221}};
+  int nb=cw->bin->n_bands;
+  flouble *kernels[2]={cl_mask_1122,cl_mask_1221};
+  flouble *cs[2]={cosarr,sinarr};
+  flouble *xi[2];
+  flouble **xi_p[2]={&(xi[0]),&(xi[1])};
+  for(ii=0;ii<2;ii++)
+    xi[ii]=my_calloc(((long)4)*nb*nb,sizeof(flouble));
+  nmt_compute_couplings_flat(fs,2,kernels,cs,cs,1,NULL,NULL,nb,i_band,1,&nb,&i_band,4,el,xi_p);
+  for(ii=0;ii<2;ii++) {
+    int iel,ib1;
+    for(iel=0;iel<4;iel++) {
+      for(ib1=0;ib1<nb;ib1++)
+	memcpy(xis_all[ii][iel][ib1],&(xi[ii][(iel*nb+ib1)*nb]),nb*sizeof(flouble));
     }
-
-#pragma omp for
-    for(iy1=0;iy1<fs->ny;iy1++) {
-      for(ix1=0;ix1<fs->nx;ix1++) {
-	int index1=ix1+fs->nx*iy1;
-	int ik1=i_band[index1];
-	if(ik1>=0) {
-	  for(iy2=0;iy2<fs->ny;iy2++) {
-	    for(ix2=0;ix2<fs->nx;ix2++) {
-	      int index,index2=ix2+fs->nx*iy2;
-	      int ik2=i_band[index2];
-	      flouble cdiff=1,sdiff=0;
-	      int iy=iy1-iy2;
-	      int ix=ix1-ix2;
-	      if(iy<0) iy+=fs->ny;
-	      if(ix<0) ix+=fs->nx;
-	      index=ix+fs->nx*iy;
-
-	      if(ik2>=0) {
-		double clm1122=cl_mask_1122[index];
-		double clm1221=cl_mask_1221[index];
-		cdiff=cosarr[index1]*cosarr[index2]+sinarr[index1]*sinarr[index2];
-		sdiff=sinarr[index1]*cosarr[index2]-cosarr[index1]*sinarr[index2];
-		xi00_1122[ik1][ik2]+=clm1122;
-		xi00_1221[ik1][ik2]+=clm1221;
-		xi02_1122[ik1][ik2]+=clm1122*cdiff;
-		xi02_1221[ik1][ik2]+=clm1221*cdiff;
-		xi22p_1122[ik1][ik2]+=clm1122*cdiff*cdiff;
-		xi22p_1221[ik1][ik2]+=clm1221*cdiff*cdiff;
-		xi22m_1122[ik1][ik2]+=clm1122*sdiff*sdiff;
-		xi22m_1221[ik1][ik2]+=clm1221*sdiff*sdiff;
-	      }
-	    }
-	  }
-	}
-      }
-    } //end omp for
-
-#pragma omp critical
-    {
-      for(iy1=0;iy1<cw->bin->n_bands;iy1++) {
-	for(iy2=0;iy2<cw->bin->n_bands;iy2++) {
-	  cw->xi00_1122[iy1][iy2]+=xi00_1122[iy1][iy2];
-	  cw->xi00_1221[iy1][iy2]+=xi00_1221[iy1][iy2];
-	  cw->xi02_1122[iy1][iy2]+=xi02_1122[iy1][iy2];
-	  cw->xi02_1221[iy1][iy2]+=xi02_1221[iy1][iy2];
-	  cw->xi22p_1122[iy1][iy2]+=xi22p_1122[iy1][iy2];
-	  cw->xi22p_1221[iy1][iy2]+=xi22p_1221[iy1][iy2];
-	  cw->xi22m_1122[iy1][iy2]+=xi22m_1122[iy1][iy2];
-	  cw->xi22m_1221[iy1][iy2]+=xi22m_1221[iy1][iy2];
-	}
-      }
-    } //end omp critical
-    for(iy1=0;iy1<cw->bin->n_bands;iy1++) {
-      free(xi00_1122[iy1]);
-      free(xi00_1221[iy1]);
-      free(xi02_1122[iy1]);
-      free(xi02_1221[iy1]);
-      free(xi22p_1122[iy1]);
-      free(xi22p_1221[iy1]);
-      free(xi22m_1122[iy1]);
-      free(xi22m_1221[iy1]);
-    }
-    free(xi00_1122);
-    free(xi00_1221);
-    free(xi02_1122);
-    free(xi02_1221);
-    free(xi22p_1122);
-    free(xi22p_1221);
-    free(xi22m_1122);
-    free(xi22m_1221);
-  } //end omp parallel
+    free(xi[ii]);
+  }
 
 #pragma omp parallel default(none)		\
   shared(fs,cw,n_cells)
@@ -259,8 +181,8 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
       int ib2;
       for(ib2=0;ib2<cw->bin->n_bands;ib2++) {
 	flouble norm;
-	if(n_cells[ib1]*n_cells[ib2]>0)
-	  norm=fac_norm/(n_cells[ib1]*n_cells[ib2]);
+	if(n_cells[ib1] && n_cells[ib2])
+	  norm=fac_norm/((double)n_cells[ib1]*n_cells[ib2]);
 	else
 	  norm=0;
 	cw->xi00_1122[ib1][ib2]*=norm;
@@ -276,7 +198,6 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
   } //end omp parallel
     
   free(i_band);
-  free(i_band_nocut);
   free(cl_mask_1122);
   free(cl_mask_1221);
   dftw_free(cosarr);
@@ -319,7 +240,7 @@ void nmt_compute_gaussian_covariance_flat(nmt_covar_workspace_flat *cw,
 					  flouble **clac,flouble **clad,
 					  flouble **clbc,flouble **clbd,flouble *covar_out)
 {
-  if((wa->bin->n_bands!=cw->bin->n_bands) || (wb->bin->n_bands!=cw->bin->n_bands))
+  if(!same_binning(wa->bin,cw->bin) || !same_binning(wb->bin,cw->bin))
     report_error(NMT_ERROR_COVAR,"Coupling coefficients were computed for a different binning scheme\n");
 
   int nmaps_a=spin_a ? 2 : 1;

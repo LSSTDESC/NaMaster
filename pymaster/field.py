@@ -297,9 +297,7 @@ class NmtField(object):
 
         # 6. Compute template normalization matrix and deproject
         if w_temp:
-            M = np.array([[self.minfo.si.dot_map(t1, t2)
-                           for t1 in templates]
-                          for t2 in templates])
+            M = self.minfo.si.dot_maps(templates, templates)
             iM = ut.moore_penrose_pinvh(M, tol_pinv)
             prods = np.array([self.minfo.si.dot_map(t, maps)
                               for t in templates])
@@ -474,11 +472,11 @@ class NmtField(object):
         maps = maps_u*mask[None, :]
         # Compute alms
         alms = ut.map2alm(maps, 2, self.minfo,
-                          self.ainfo_mask, n_iter=n_iter)
+                          self.ainfo, n_iter=n_iter)
 
         # 2. Spin-1 mask bit
-        # Compute spin-1 mask
-        ls = np.arange(self.ainfo_mask.lmax+1)
+        # The filters act on both the mask and the field.
+        ls = np.arange(max(self.ainfo_mask.lmax, self.ainfo.lmax)+1)
         # The minus sign is because of the definition of E-modes
         fl = -np.sqrt((ls+1.0)*ls)
         walm = hp.almxfl(alm_mask, fl,
@@ -1047,9 +1045,8 @@ class NmtFieldCatalog(NmtField):
             if tol_pinv is None:
                 tol_pinv = ut.nmt_params.tol_pinv_default
 
-            M = np.array([[np.sum(t1*t2)
-                           for t1 in templates]
-                          for t2 in templates])
+            tflat = templates.reshape([ntemp, -1])
+            M = np.dot(tflat, tflat.T)
             iM = ut.moore_penrose_pinvh(M, tol_pinv)
 
             prods = np.array([np.sum(t*field)
@@ -1242,9 +1239,6 @@ class NmtFieldCatalog(NmtField):
             return self._nl_deproj
 
         # Otherwise, calculate
-        pcl_ff = np.zeros((self.n_temp, self.n_temp,
-                           self.nmaps, self.nmaps,
-                           self.ainfo.lmax+1))
         self.alm_temp = np.array([ut._catalog2alm_ducc0(t, self.pos,
                                                         spin=self.spin,
                                                         lmax=self.ainfo.lmax)
@@ -1253,23 +1247,16 @@ class NmtFieldCatalog(NmtField):
             fwj = ut._catalog2alm_ducc0(
                 fj*self.weights**2*self.noise_variance,
                 self.pos, spin=self.spin, lmax=self.ainfo.lmax)
-            for i, fi in enumerate(self.alm_temp):
-                cl = np.array([[hp.alm2cl(a1, a2, lmax=self.ainfo.lmax)
-                                for a1 in fi]
-                               for a2 in fwj])
-                pcl_ff[i, j, :, :, :] = cl
-        clb -= 2*np.einsum('ij,ijklm', self.iM, pcl_ff)
+            fi = ut._combine_alms(self.iM[:, j], self.alm_temp)
+            clb -= 2*ut._alm2cl_all(fwj, fi, self.ainfo.lmax)
 
-        pcl_ff = np.array([[[[hp.alm2cl(a1, a2, lmax=self.ainfo.lmax)
-                              for a2 in fs]
-                             for a1 in fi]
-                            for fs in self.alm_temp]
-                           for fi in self.alm_temp])
         prod_ff = np.array([[
             np.sum(self.weights**2*self.noise_variance*fj*fr)
             for fr in self.temp] for fj in self.temp])
-        premat = np.einsum('ij,jr,rs', self.iM, prod_ff, self.iM)
-        clb += np.einsum('is,isklm', premat, pcl_ff)
+        premat = self.iM @ prod_ff @ self.iM
+        for s, fs in enumerate(self.alm_temp):
+            fi = ut._combine_alms(premat[:, s], self.alm_temp)
+            clb += ut._alm2cl_all(fi, fs, self.ainfo.lmax)
         clb = clb.reshape([self.nmaps*self.nmaps, self.ainfo.lmax+1])
 
         self._nl_deproj = clb
@@ -1579,9 +1566,8 @@ class NmtFieldCatalogMomentum(NmtFieldCatalog):
                                                        spin=self.spin,
                                                        lmax=lmax)
                                  for t in templates])
-                M_zerop = np.array([[np.sum(fi*fj)/(4*np.pi)
-                                     for fi in templates]
-                                    for fj in templates])
+                tflat = templates.reshape([ntemp, -1])
+                M_zerop = np.dot(tflat, tflat.T)/(4*np.pi)
                 if self.is_clustering:
                     prods_zerop = np.array([-np.sum(fi*weights_rand)/(4*np.pi)
                                             for fi in templates])
@@ -1597,15 +1583,14 @@ class NmtFieldCatalogMomentum(NmtFieldCatalog):
                                             self.minfo, self.ainfo,
                                             n_iter=n_iter_temp)
                                  for t in templates])
-            clffs = np.array([[
-                np.sum(np.array([hp.alm2cl(f1[p], f2[p],
-                                           lmax_out=self.lmax_deproj)
-                                 for p in range(self.nmaps)]),
-                       axis=0)
-                for f2 in flms] for f1 in flms])
-
-            M = np.sum((2*ls+1)[None, None, :] *
-                       (clffs - M_zerop[:, :, None]), axis=-1)
+            # Sum over l and m of all products of template alms, with
+            # l <= lmax_deproj
+            l_alm, m_alm = hp.Alm.getlm(lmax)
+            w_alm = np.where(m_alm == 0, 1., 2.)*(l_alm <= self.lmax_deproj)
+            M = np.array([np.dot(flms.reshape([ntemp, -1]).view(np.float64),
+                                 (w_alm*flm).reshape(-1).view(np.float64))
+                          for flm in flms])
+            M -= np.sum(2*ls+1)*M_zerop
             iM = ut.moore_penrose_pinvh(M, tol_pinv)
             clafs = np.array([
                 np.sum(np.array([hp.alm2cl(self.alm[p], f1[p],
@@ -1673,9 +1658,6 @@ class NmtFieldCatalogMomentum(NmtFieldCatalog):
             return self._nl_deproj
 
         # Otherwise, calculate
-        pcl_ff = np.zeros((self.n_temp, self.n_temp,
-                           self.nmaps, self.nmaps,
-                           self.ainfo.lmax+1))
         # Filter template maps to ell <= lmax_deproj
         filt = (np.arange(self.ainfo.lmax+1)
                 <= self.lmax_deproj).astype(float)
@@ -1699,18 +1681,9 @@ class NmtFieldCatalogMomentum(NmtFieldCatalog):
                 fwj += ut._catalog2alm_ducc0(
                     self.weights_r**2*fFilt_r[j], self.pos_r,
                     spin=self.spin, lmax=self.ainfo.lmax)
-            for i, fi in enumerate(self.alm_temp):
-                cl = np.array([[hp.alm2cl(a1, a2, lmax=self.ainfo.lmax)
-                                for a1 in fi]
-                               for a2 in fwj])
-                pcl_ff[i, j, :, :, :] = cl
-        clb -= 2*np.einsum('ij,ijklm', self.iM, pcl_ff)
+            fi = ut._combine_alms(self.iM[:, j], self.alm_temp)
+            clb -= 2*ut._alm2cl_all(fwj, fi, self.ainfo.lmax)
 
-        pcl_ff = np.array([[[[hp.alm2cl(a1, a2, lmax=self.ainfo.lmax)
-                              for a2 in fs]
-                             for a1 in fi]
-                            for fs in self.alm_temp]
-                           for fi in self.alm_temp])
         prod_ff = np.array([[
             np.sum((self.weights/self._alpha)**2*self.noise_variance*fj*fr)
             for fr in fFilt] for fj in fFilt])
@@ -1718,8 +1691,10 @@ class NmtFieldCatalogMomentum(NmtFieldCatalog):
             prod_ff += np.array([[np.sum(self.weights_r**2*fj*fr)
                                   for fr in fFilt_r]
                                  for fj in fFilt_r])
-        premat = np.einsum('ij,jr,rs', self.iM, prod_ff, self.iM)
-        clb += np.einsum('is,isklm', premat, pcl_ff)
+        premat = self.iM @ prod_ff @ self.iM
+        for s, fs in enumerate(self.alm_temp):
+            fi = ut._combine_alms(premat[:, s], self.alm_temp)
+            clb += ut._alm2cl_all(fi, fs, self.ainfo.lmax)
         clb = clb.reshape([self.nmaps*self.nmaps, self.ainfo.lmax+1])
 
         self._nl_deproj = clb

@@ -104,27 +104,82 @@ int drc3jj(int il2,int il3,int im2, int im3,int *l1min_out,
 	   int *l1max_out,double *thrcof,int size);
 
 /**
- * @brief Wigner 3-j symbols
+ * @brief Definition of a mode-coupling matrix
  *
- * Returns all non-zero wigner-3j symbols with m=0
+ * This is of the form
  * \f[
+ *    M_{\ell\ell'}=\sum_L W_L
  *    \left(
  *    \begin{array}{ccc}
- *      \ell_1 & \ell_2 & \ell_3 \\
- *      0      & 0      & 0
+ *      \ell & \ell' & L \\
+ *      n_1  & -s_1  & s_1-n_1
  *     \end{array}
- *     \right),
+ *     \right)
+ *    \left(
+ *    \begin{array}{ccc}
+ *      \ell & \ell' & L \\
+ *      n_2  & -s_2  & s_2-n_2
+ *     \end{array}
+ *     \right).
  * \f]
- * for
- * @param il2 =\f$\ell_2\f$
- * @param il3 =\f$\ell_3\f$
- * @param l1min_out Minimum value of \f$\ell_1\f$ allowed by selection rules (output).
- * @param l1max_out Maximum value of \f$\ell_1\f$ allowed by selection rules (output).
- * @param thrcof Output array that will contain the values of the wigner-3j symbols for \p l1min_out \f$\leq\ell_1\leq\f$ \p l1max_out.
- * @param size Number of elements allocated for thrcof.
  */
-int drc3jj_000(int il2,int il3,int *l1min_out,int *l1max_out,
-	       double *lfac,double *thrcof,int size);
+typedef struct {
+  int n1; //!< Spin \f$n_1\f$
+  int n2; //!< Spin \f$n_2\f$
+  int s1; //!< Spin \f$s_1\f$
+  int s2; //!< Spin \f$s_2\f$
+  int nmask; //!< Number of different \f$W_L\f$
+  flouble **wl; //!< Values of \f$W_L\f$ for each mask
+  flouble ***xi_even; //!< Output for the terms with even \f$\ell+\ell'+L\f$, as [mask][l][l']. NULL if not needed.
+  flouble ***xi_odd; //!< Output for the terms with odd \f$\ell+\ell'+L\f$, as [mask][l][l']. NULL if not needed.
+} nmt_coupling_def;
+
+/**
+ * @brief Computes a set of mode-coupling matrices exactly.
+ *
+ * @param lmax Maximum \f$\ell\f$ and \f$\ell'\f$.
+ * @param lmax_mask Maximum \f$L\f$.
+ * @param ndef Number of matrices in \p defs.
+ * @param defs Matrices to compute. The output arrays must be initialised to zero.
+ */
+void nmt_compute_couplings(int lmax,int lmax_mask,int ndef,nmt_coupling_def *defs);
+
+// General coupling with independent field and mask band limits.
+void nmt_compute_general_coupling_matrix_mask(int lmax,int lmax_mask,flouble *pcl_mask,
+                                              int s1,int s2,int n1,int n2,int parity,flouble *xi_out);
+
+// Like nmt_compute_master_coefficients, but writes into a caller-owned buffer
+// and returns NULL when out is supplied. Layout: [type][pure][mask][l][l'].
+nmt_master_calculator *nmt_compute_master_coefficients_into(
+    int lmax,int lmax_mask,int npcl,flouble **pcl_masks,int s1,int s2,int pure_any,
+    int do_teb,int l_toeplitz,int l_exact,int dl_band,flouble *out,long nout);
+
+/**
+ * @brief Transforms binned power spectra into functions of angle.
+ *
+ * For each power spectrum and band this returns
+ * \f[
+ *    F_b(\theta)=\sum_{\ell\in b} C_\ell\,d^\ell_{s_1,s_2}(\theta),
+ * \f]
+ * and the same with an additional factor \f$(-1)^\ell\f$, which is \f$F_b(\pi-\theta)\f$ with
+ * the opposite sign of \f$s_2\f$ (for even \f$s_1+s_2\f$).
+ * Here \f$d^\ell\f$ are Wigner functions. Their overall sign is chosen such that they are
+ * positive for small angles, if \f$s_1\geq |s_2|\f$ (which is required).
+ *
+ * @param lmax Maximum \f$\ell\f$.
+ * @param s1 Spin \f$s_1\f$.
+ * @param s2 Spin \f$s_2\f$.
+ * @param ntheta Number of angles.
+ * @param theta Angles, in radians.
+ * @param ncl Number of power spectra.
+ * @param cls Power spectra, as [icl*(lmax+1)+l].
+ * @param nband Number of bands.
+ * @param band Band index of each multipole. Negative if it isn't in any band.
+ * @param out Output, as [((icl*nband+iband)*2+i)*ntheta+itheta], where i=1 for the terms with
+ *        the additional factor.
+ */
+void nmt_binned_wigner_d(int lmax,int s1,int s2,int ntheta,double *theta,
+			 int ncl,double *cls,int nband,int *band,double *out);
 
 /**
  * @brief Moore-Penrose pseudo-inverse.
@@ -154,6 +209,15 @@ void *dftw_malloc(size_t n);
  * @param p Pointer to free.
  */
 void dftw_free(void *p);
+
+static inline int check_flatsky_infos(nmt_flatsky_info *fs1,nmt_flatsky_info *fs2)
+{
+  if(fs1->nx!=fs2->nx) return 1;
+  if(fs1->ny!=fs2->ny) return 1;
+  if(fs1->lx!=fs2->lx) return 1;
+  if(fs1->ly!=fs2->ly) return 1;
+  return 0;
+}
 
 /**
  * @brief Copies a map.
@@ -491,6 +555,54 @@ void he_map_product(long nside,flouble *mp1,flouble *mp2,flouble *mp_out);
  * @return Dot product.
  */
 flouble he_map_dot(long nside,flouble *mp1,flouble *mp2);
+
+#define NMT_FLAT_ZERO 0 //!< 0
+#define NMT_FLAT_ONE 1 //!< 1
+#define NMT_FLAT_COS 2 //!< cos(s*(phi_1-phi_2))
+#define NMT_FLAT_SIN 3 //!< sin(s*(phi_1-phi_2))
+#define NMT_FLAT_PURE 4 //!< (k_2/k_1)^2 (or 1 if both are zero)
+
+/**
+ * @brief Defines a flat-sky coupling coefficient. See nmt_compute_couplings_flat().
+ */
+typedef struct {
+  int type1; //!< Factor for the first field (one of the NMT_FLAT_XXX values above).
+  int type2; //!< Factor for the second field.
+  int sign; //!< Overall sign.
+} nmt_flat_element;
+
+/**
+ * @brief Computes flat-sky mode-coupling coefficients using FFTs.
+ *
+ * Computes sums of the form
+ * \f[
+ *    \sum_{{\bf k}_1\in b_1}\sum_{{\bf k}_2\in b_2} M({\bf k}_1-{\bf k}_2)\,
+ *    T_1({\bf k}_1,{\bf k}_2)\,T_2({\bf k}_1,{\bf k}_2)\,W({\bf k}_2)
+ * \f]
+ * All maps have fs->npix elements, covering all positive and negative wavevectors.
+ * @param fs nmt_flatsky_info structure describing the flat-sky patch.
+ * @param nkernel Number of mask power spectra.
+ * @param kernel Mask power spectra M.
+ * @param cs1 Maps of cos(s*phi) and sin(s*phi) for the first field (only used if needed).
+ * @param cs2 Same as \p cs1 for the second field.
+ * @param same_spin Set to non-zero if \p cs1 and \p cs2 are the same, to save time.
+ * @param kmod Map of |k| (only used for NMT_FLAT_PURE).
+ * @param weight Map of W. Set to NULL for no weights.
+ * @param nb1 Number of bands for k_1.
+ * @param i_b1 Map of band indices for k_1 (negative if not in any band).
+ * @param nbin2 Number of different binnings for k_2.
+ * @param nb2 Number of bands for each of the binnings of k_2.
+ * @param i_b2 Maps of band indices for each of the binnings of k_2.
+ * @param nel Number of coefficients to calculate for each mask power spectrum.
+ * @param el Definition of each coefficient.
+ * @param out The coefficients are added to these arrays, with element
+ *        [ikernel][ibin2][(iel*nb1+ib1)*nb2[ibin2]+ib2].
+ */
+void nmt_compute_couplings_flat(nmt_flatsky_info *fs,int nkernel,flouble **kernel,
+				flouble **cs1,flouble **cs2,int same_spin,
+				flouble *kmod,flouble *weight,
+				int nb1,int *i_b1,int nbin2,int *nb2,int **i_b2,
+				int nel,nmt_flat_element *el,flouble ***out);
 
 int cov_get_coupling_pair_index(int na,int nc,int nb,int nd,
 				int ia1,int ia2,int ic1,int ic2,

@@ -299,7 +299,6 @@ class master_calculator(object):
     has_ss = property(_nmtlib.master_calculator_has_ss_get, _nmtlib.master_calculator_has_ss_set)
     xi_pp = property(_nmtlib.master_calculator_xi_pp_get, _nmtlib.master_calculator_xi_pp_set)
     xi_mm = property(_nmtlib.master_calculator_xi_mm_get, _nmtlib.master_calculator_xi_mm_set)
-    lfac = property(_nmtlib.master_calculator_lfac_get, _nmtlib.master_calculator_lfac_set)
     pure_any = property(_nmtlib.master_calculator_pure_any_get, _nmtlib.master_calculator_pure_any_set)
     npure_0s = property(_nmtlib.master_calculator_npure_0s_get, _nmtlib.master_calculator_npure_0s_set)
     npure_ss = property(_nmtlib.master_calculator_npure_ss_get, _nmtlib.master_calculator_npure_ss_set)
@@ -392,11 +391,11 @@ def unbin_cl(bins, nl1, dout):
 def unbin_cl_flat(bins, ncl1, nell3, dout):
     return _nmtlib.unbin_cl_flat(bins, ncl1, nell3, dout)
 
-def bin_mcmat_oneside(bins, ncl, nmcm_in, nlb1, nlb2, dout):
-    return _nmtlib.bin_mcmat_oneside(bins, ncl, nmcm_in, nlb1, nlb2, dout)
+def bin_mcmat_oneside(bins, ncl, nmcm_in, nlb1, nlb2, ldout):
+    return _nmtlib.bin_mcmat_oneside(bins, ncl, nmcm_in, nlb1, nlb2, ldout)
 
-def bin_mcmat(bins, ncl, nmcm_in, norm_type, w2, nlb1, nlb2, dout):
-    return _nmtlib.bin_mcmat(bins, ncl, nmcm_in, norm_type, w2, nlb1, nlb2, dout)
+def bin_mcmat(bins, ncl, nmcm_in, norm_type, w2, nlb1, nlb2, ldout):
+    return _nmtlib.bin_mcmat(bins, ncl, nmcm_in, norm_type, w2, nlb1, nlb2, ldout)
 
 def field_alloc_empty_flat(nx, ny, lx, ly, spin, npix_1, ncl1, pure_e, pure_b):
     return _nmtlib.field_alloc_empty_flat(nx, ny, lx, ly, spin, npix_1, ncl1, pure_e, pure_b)
@@ -425,8 +424,17 @@ def apomask_flat(nx, ny, lx, ly, npix_1, dout, aposize, apotype):
 def synfast_new_flat(nx, ny, lx, ly, nfields, seed, ncl1, ncl2, dout):
     return _nmtlib.synfast_new_flat(nx, ny, lx, ly, nfields, seed, ncl1, ncl2, dout)
 
-def comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, dout):
-    return _nmtlib.comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, dout)
+def comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, ldout):
+    return _nmtlib.comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, ldout)
+
+def alm2cl(nlb1, nlb2, dout):
+    return _nmtlib.alm2cl(nlb1, nlb2, dout)
+
+def add_unbinned_covar(na, nb, ncl11, ncl12, ncl21, linout):
+    return _nmtlib.add_unbinned_covar(na, nb, ncl11, ncl12, ncl21, linout)
+
+def binned_wigner_d(s1, s2, nell4, ncl1, nband, nell2, ldout):
+    return _nmtlib.binned_wigner_d(s1, s2, nell4, ncl1, nband, nell2, ldout)
 
 def comp_coupling_matrix_flat(fl1, fl2, bin, lmn_x, lmx_x, lmn_y, lmx_y, is_teb):
     return _nmtlib.comp_coupling_matrix_flat(fl1, fl2, bin, lmn_x, lmx_x, lmn_y, lmx_y, is_teb)

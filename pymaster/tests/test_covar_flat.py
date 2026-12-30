@@ -1,5 +1,6 @@
 import pytest
 import os
+import fitsio
 import numpy as np
 import pymaster as nmt
 from .utils import read_flat_map
@@ -161,6 +162,23 @@ def test_workspace_covar_flat_errors():
                                          CT.f0, CT.f0, CT.b_half)
 
 
+def test_covar_flat_geometry():
+    mask = np.ones((10, 12))
+    f = nmt.NmtFieldFlat(1., 1., mask, [mask])
+    g = nmt.NmtFieldFlat(2., 1., mask, [mask])
+    b = nmt.NmtBinFlat([0., 20.], [20., 40.])
+    other = nmt.NmtBinFlat([0., 21.], [21., 40.])
+    with pytest.raises(RuntimeError):
+        nmt.NmtCovarianceWorkspaceFlat.from_fields(f, g, b)
+    with pytest.raises(RuntimeError):
+        nmt.NmtCovarianceWorkspaceFlat.from_fields(f, f, b, bin_b=other)
+    cw = nmt.NmtCovarianceWorkspaceFlat.from_fields(f, f, b)
+    w = nmt.NmtWorkspaceFlat.from_fields(f, f, other)
+    cl = np.ones((1, 50))
+    with pytest.raises(RuntimeError):
+        cw.gaussian_covariance(0, 0, 0, 0, np.arange(50), cl, cl, cl, cl, w)
+
+
 def test_covar_deprecated():
     cw = nmt.NmtCovarianceWorkspaceFlat.from_fields(
         CT.f0, CT.f0, CT.b)
@@ -174,3 +192,54 @@ def test_covar_deprecated():
                                           [CT.cltt], [CT.cltt],
                                           CT.w)
     assert np.all((covar1 == covar2).flatten())
+
+
+@pytest.mark.parametrize("ny", [9, 10])
+def test_covar_flat_direct_sum(tmp_path, ny):
+    # Include both Nyquist axes on the even grid. Otherwise isotropic
+    # averages can hide the error from reflecting only one Fourier axis.
+    nx = 12
+    lx, ly = np.radians(10.), np.radians(8.)
+    x = (np.arange(nx)+0.5)/nx
+    y = (np.arange(ny)+0.5)/ny
+    # Non-separable masks test reflection of both Fourier axes.
+    masks = [np.outer(y**i*(1-y), x*(1-x)**i)*(1+np.sin(5*(x+y[:, None])))
+             for i in range(1, 5)]
+    fs = [nmt.NmtFieldFlat(lx, ly, m, [m]) for m in masks]
+    edges = np.arange(0, 351 if ny == 10 else 260, 50.)
+    b = nmt.NmtBinFlat(edges[:-1], edges[1:])
+    cw = nmt.NmtCovarianceWorkspaceFlat.from_fields(fs[0], fs[1], b,
+                                                    fs[2], fs[3], b)
+    fname = str(tmp_path/"cw.fits")
+    cw.write_to(fname)
+    f = fitsio.FITS(fname)
+
+    iy, ix = [i.flatten() for i in np.mgrid[:ny, :nx]]
+    ky = np.where(2*iy <= ny, iy, iy-ny)*2*np.pi/ly
+    kx = np.where(2*ix <= nx, ix, ix-nx)*2*np.pi/lx
+    k = np.sqrt(kx**2+ky**2)
+    dphi = 2*(np.arctan2(ky, kx)[:, None]-np.arctan2(ky, kx))
+    bn = ((k >= edges[:-1, None]) & (k < edges[1:, None])).astype(float)
+    bn /= np.sum(bn, axis=1)[:, None]
+    for wick, (i, j, m, n) in [('1122', (0, 2, 1, 3)),
+                               ('1221', (0, 3, 1, 2))]:
+        pcl = np.real(np.fft.fft2(masks[i]*masks[j]) *
+                      np.conj(np.fft.fft2(masks[m]*masks[n])))/(nx*ny)**2
+        pcl = pcl[(iy[:, None]-iy) % ny, (ix[:, None]-ix) % nx]
+        for name, fac in [('00', 1), ('02', np.cos(dphi)),
+                          ('22P', np.cos(dphi)**2),
+                          ('22M', np.sin(dphi)**2)]:
+            xi = bn @ (pcl*fac) @ bn.T
+            xi2 = f[f'XI{name}_{wick}'].read()
+            assert np.amax(np.abs(xi2-xi)) < 1E-10*np.amax(np.abs(xi))
+    f.close()
+
+
+def test_covar_flat_large_band():
+    # The product of the mode counts overflows a 32-bit integer.
+    mask = np.ones((256, 256))
+    f = nmt.NmtFieldFlat(1, 1, mask, [mask])
+    b = nmt.NmtBinFlat(np.array([0.]), np.array([2000.]))
+    cw = nmt.NmtCovarianceWorkspaceFlat.from_fields(f, f, b)
+    xi = nmt.nmtlib.cwsp_flat_get_xi(cw.wsp, 0, 1)
+    assert np.allclose(xi, 1/mask.size, rtol=1E-11, atol=0)

@@ -1,3 +1,5 @@
+from functools import lru_cache
+import weakref
 import numpy as np
 import healpy as hp
 from pymaster import nmtlib as lib
@@ -8,7 +10,7 @@ from pymaster import (compute_coupled_cell, NmtBin, NmtWorkspace,
 import warnings
 
 
-def _get_mask_prod_alm(f1, f2):
+def _get_mask_prod_alm(f1, f2, n_iter=None, lmax=None):
     # If we have catalog and map, make sure catalog goes
     # first
     fa, fb = (f1, f2) if _is_mask_catalog(f1) else (f2, f1)
@@ -63,10 +65,217 @@ def _get_mask_prod_alm(f1, f2):
                 mask2_a, nside2_a = fa.get_catalog_mask_squared_map()
                 assert nside_a == nside2_a
                 mask_p -= mask2_a
-    mask_p_alm = ut.map2alm(np.array([mask_p]), 0,
-                            minfo, fa.ainfo_mask,
-                            n_iter=fa.n_iter_mask)[0]
+    if n_iter is None:
+        n_iter = fa.n_iter_mask
+    ainfo = fa.ainfo_mask if lmax is None else ut.NmtAlmInfo(lmax)
+    mask_p_alm = ut.map2alm(mask_p[None, :], 0,
+                            minfo, ainfo,
+                            n_iter=n_iter)[0]
     return mask_p_alm, minfo
+
+
+def _same_mask(f1, f2):
+    """ Returns ``True`` if two fields have the same mask. Catalog-based
+    fields are only the same as themselves.
+    """
+    if f1 is f2:
+        return True
+    if (_is_catalog(f1) or _is_catalog(f2) or
+            not f1.is_compatible(f2) or
+            f1.ainfo_mask.lmax != f2.ainfo_mask.lmax):
+        return False
+    m1, m2 = f1.get_mask(), f2.get_mask()
+    # Most different masks can be told apart quickly
+    return (np.array_equal(m1[::1009], m2[::1009]) and
+            np.array_equal(m1, m2))
+
+
+class NmtMaskProducts(object):
+    """ :obj:`NmtMaskProducts` objects calculate and store the spherical
+    harmonic transforms of products of the masks of different fields, and
+    the power spectra of these products. These determine the coupling
+    coefficients of Gaussian covariances, and transforming them is by far
+    the slowest step to obtain them.
+
+    The covariance matrix of many power spectra only involves a few
+    different mask products, so it can be calculated much faster if the same
+    :obj:`NmtMaskProducts` object is used for all of its blocks, via the
+    ``mask_products`` argument of
+    :meth:`NmtCovarianceWorkspace.from_fields`. Fields with identical masks
+    are recognised automatically.
+
+    .. note::
+        The harmonic coefficients of all products are kept in memory
+        for as long as this object exists (about
+        :math:`8\\ell_{\\rm max}^2` bytes for each), as well as one field for
+        each different mask. For catalogs, the variance harmonics are
+        also cached when needed. Keep the fields and masks unchanged
+        while using the cache.
+
+    Args:
+        n_iter (:obj:`int`): Number of iterations when computing the
+            :math:`a_{\\ell m}` s of the mask products. If ``None``, the
+            ``n_iter_mask`` of the fields is used. Setting this to 0 is much
+            faster (by a factor of 7 compared to 3 iterations), and the
+            effect on the covariance is usually far below the accuracy of
+            the approximations used to calculate it: for binary or apodized
+            masks and ``nside>=256`` relative changes are typically about
+            :math:`10^{-5}` or less, except for the much smaller terms from
+            the mixing of E and B modes, which are less accurate. Errors
+            are larger for masks with pixel-scale noise.
+        lmax (:obj:`int`): Maximum multipole of the mask products. If
+            ``None``, the maximum multipole of the masks of the fields is
+            used. Smaller values are faster and use less memory, but neglect
+            the power of the mask products on smaller scales. This is
+            useful for smooth masks if :math:`\\ell_{\\rm max}` is large,
+            but the accuracy should be checked. It is best used with
+            ``n_iter=0``, since iterations are less accurate if there is
+            power on smaller scales.
+    """
+    def __init__(self, n_iter=None, lmax=None):
+        if (n_iter is not None) and (n_iter < 0):
+            raise ValueError("`n_iter` can't be negative")
+        if (lmax is not None) and (lmax < 0):
+            raise ValueError("`lmax` can't be negative")
+        self._n_iter = n_iter
+        self._lmax = lmax
+        self._variance_alms = {}
+        self._masks = []  # One field for each different mask
+        self._mask_index = weakref.WeakKeyDictionary()
+        self._prod_index = {}
+        self._alms = []
+        self._pcls = {}
+
+    @property
+    def n_iter(self):
+        return self._n_iter
+
+    @property
+    def lmax(self):
+        return self._lmax
+
+    def __getstate__(self):
+        # The weak references can't be stored. Fields will be recognised
+        # from their masks if needed.
+        state = self.__dict__.copy()
+        del state['_mask_index']
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._mask_index = weakref.WeakKeyDictionary()
+        for a in self._alms:
+            a.flags.writeable = False
+        for p in self._pcls.values():
+            p.flags.writeable = False
+
+    def _get_lmax(self, field):
+        lmax = field.ainfo_mask.lmax
+        return lmax if self.lmax is None else min(self.lmax, lmax)
+
+    def _is_symmetric(self, f1, f2):
+        # Whether the product of masks is independent of their order
+        is_cat = [_is_mask_catalog(f) for f in [f1, f2]]
+        if is_cat[0] != is_cat[1]:  # Always done with the catalog first
+            return True
+        return ((all(is_cat) or f1.is_compatible(f2)) and
+                (self.n_iter is not None or
+                 f1.n_iter_mask == f2.n_iter_mask))
+
+    def _get_mask_index(self, field):
+        index = self._mask_index.get(field)
+        if index is None:
+            for index, f in enumerate(self._masks):
+                if (_same_mask(f, field) and
+                        (self.n_iter is not None or
+                         f.n_iter_mask == field.n_iter_mask)):
+                    break
+            else:
+                index = len(self._masks)
+                self._masks.append(field)
+            self._mask_index[field] = index
+        return index
+
+    def _get_prod_index(self, f1, f2):
+        pair = self._get_mask_index(f1), self._get_mask_index(f2)
+        # Reprojection via mask alms uses the source field's own iteration
+        # count even when the product transform has an explicit override.
+        if self.n_iter is not None and not f1.is_compatible(f2):
+            src = f2 if _is_mask_catalog(f1) else f1
+            pair = (pair[0], src.n_iter_mask, pair[1])
+        if pair not in self._prod_index:
+            alm, _ = _get_mask_prod_alm(f1, f2, self.n_iter,
+                                        self._get_lmax(f1))
+            alm.flags.writeable = False
+            self._alms.append(alm)
+            self._prod_index[pair] = len(self._alms)-1
+            if self._is_symmetric(f1, f2):
+                self._prod_index[pair[::-1]] = len(self._alms)-1
+        return self._prod_index[pair]
+
+    def get_alm(self, f1, f2):
+        """ Returns the harmonic coefficients of the product of the masks
+        of two fields.
+
+        Args:
+            f1 (:class:`~pymaster.field.NmtField`): First field.
+            f2 (:class:`~pymaster.field.NmtField`): Second field.
+
+        Returns:
+            (`array`): Read-only spherical harmonic coefficients.
+        """
+        return self._alms[self._get_prod_index(f1, f2)]
+
+    def get_pcl(self, f1, f2, f3, f4):
+        """ Returns the cross-power spectrum of the product of the masks of
+        ``f1`` and ``f2``, and the product of those of ``f3`` and ``f4``.
+
+        Args:
+            f1 (:class:`~pymaster.field.NmtField`): First field of the
+                first product.
+            f2 (:class:`~pymaster.field.NmtField`): Second field of the
+                first product.
+            f3 (:class:`~pymaster.field.NmtField`): First field of the
+                second product.
+            f4 (:class:`~pymaster.field.NmtField`): Second field of the
+                second product.
+
+        Returns:
+            (`array`): Read-only power spectrum.
+        """
+        if not all(f1.is_compatible(f, strict=False) for f in [f2, f3, f4]):
+            raise ValueError("Fields have incompatible pixelizations.")
+        i1 = self._get_prod_index(f1, f2)
+        i2 = self._get_prod_index(f3, f4)
+        return self._cross_spectrum(i1, i2, self._get_lmax(f1))
+
+    def _variance_index(self, field):
+        # Negative indices distinguish catalog variance from mask products.
+        i = -1-self._get_mask_index(field)
+        if i not in self._variance_alms:
+            alm = field.get_catalog_variance_alm()
+            lmax = field.ainfo_mask.lmax
+            lm = self._get_lmax(field)
+            if lm < lmax:
+                alm = hp.resize_alm(alm, lmax, lmax, lm, lm)
+            self._variance_alms[i] = alm
+        return i
+
+    def _cross_spectrum(self, i1, i2, lmax):
+        key = (min(i1, i2), max(i1, i2))
+        if key not in self._pcls:
+            a, b = [self._variance_alms[i] if i < 0 else self._alms[i]
+                    for i in key]
+            pcl = ut._alm2cl(a, b, lmax)
+            if i1 == i2 and i1 < 0:
+                field = self._masks[-1-i1]
+                if not field.is_clustering:
+                    # Subtract the four-point cumulant for the same catalog.
+                    var = np.sum(field.field**2, axis=0)/field.nmaps
+                    pcl -= np.sum(var**2)/(4*np.pi)
+            pcl.flags.writeable = False
+            self._pcls[key] = pcl
+        return self._pcls[key]
 
 
 class _NmtCovIdxHandler(object):
@@ -287,6 +496,10 @@ class _NmtCovIdxHandler(object):
                 self.info_NN_1221.append(inf1221_NN)
 
 
+# Spin combinations and binning schemes recur across covariance blocks.
+_get_indices = lru_cache(maxsize=16)(_NmtCovIdxHandler)
+
+
 def _sqz(d, k, i):
     x = d.get(k)
     if x is not None:
@@ -299,14 +512,261 @@ def _sqz(d, k, i):
     return None
 
 
+def _bin_both_sides(xi, cl1, cl2, bins1, bins2):
+    """ Bins ``cl1[i, l1]*xi[l1, l2]*cl2[j, l2]`` over ``l1`` and ``l2``
+    for all ``i`` and ``j``. The output has shape
+    ``(len(cl1), nbands1, len(cl2), nbands2)``.
+    """
+    half = np.zeros([bins1.get_n_bands(), len(cl1), xi.shape[1]])
+    for b, hb in enumerate(half):
+        ls = bins1.get_ell_list(b)
+        ws = bins1.get_weight_list(b)*bins1.get_fell_list(b)
+        np.dot(cl1[:, ls]*ws, xi[ls], out=hb)
+    half = np.transpose(half, axes=[1, 0, 2])
+    out = np.zeros([len(cl1), bins1.get_n_bands(),
+                    len(cl2), bins2.get_n_bands()])
+    for b in range(bins2.get_n_bands()):
+        ls = bins2.get_ell_list(b)
+        ws = bins2.get_weight_list(b)*bins2.get_fell_list(b)
+        out[:, :, :, b] = np.dot(half[:, :, ls], (cl2[:, ls]*ws).T)
+    return out
+
+
+@lru_cache(maxsize=8)
+def _get_band_weights(bins, lmax):
+    """ Returns the band index of each multipole (-1 if none), and its
+    total weight. Returns ``None`` if any multipole is in several bands.
+    """
+    band = np.full(lmax+1, -1, dtype=np.int32)
+    weight = np.zeros(lmax+1)
+    for b in range(bins.get_n_bands()):
+        ls = bins.get_ell_list(b)
+        if np.any(band[ls] >= 0) or len(np.unique(ls)) != len(ls):
+            return None
+        band[ls] = b
+        weight[ls] = bins.get_weight_list(b)*bins.get_fell_list(b)
+    return band, weight
+
+
+def _binned_wigner_d(s1, s2, theta, cls, nband, band):
+    """ Returns the sums over the multipoles of each band of ``cls`` times
+    the Wigner functions with spins ``s1`` and ``s2`` at angle ``theta``, and
+    those with ``s1`` and ``-s2`` at ``pi-theta``. The output has shape
+    ``(len(cls), nband, 2, len(theta))``.
+    """
+    return lib.binned_wigner_d(
+        int(s1), int(s2), theta, cls, int(nband), band,
+        int(2*len(cls)*nband*len(theta))).reshape([len(cls), nband, 2, -1])
+
+
+def _get_covar_functions(cls, theta, bands):
+    """ Returns a dictionary with the binned sums of power spectra times
+    Wigner functions for each pair of spins used by covariances, at
+    ``theta`` followed by ``pi-theta``. For each of them, this is a list with
+    one array for each binning, with shape ``(len(cl), nband, 2*len(theta))``.
+    """
+    funcs = {}
+    for (s1, s2), cl in cls.items():
+        plus = [_binned_wigner_d(s1, s2, theta, c, nb, band)
+                for c, (nb, band, _) in zip(cl, bands)]
+        funcs[s1, s2] = plus
+        if s2:
+            minus = [_binned_wigner_d(s1, -s2, theta, c, nb, band)
+                     for c, (nb, band, _) in zip(cl, bands)]
+            # At pi-theta the sign of s2 is reversed. Swap just that
+            # half in place, one spectrum at a time.
+            for p, m in zip(plus, minus):
+                for a, b in zip(p, m):
+                    a[:, 1], b[:, 1] = b[:, 1], a[:, 1].copy()
+            funcs[s1, -s2] = minus
+    return {s: [f.reshape([*f.shape[:2], -1]) for f in fs]
+            for s, fs in funcs.items()}
+
+
+# Approximate memory used for functions of angle by _bin_covar_terms
+_MAX_BYTES_THETA = 2**28
+
+
+def _bin_covar_terms(terms, lmax, nba, nbb, band_a, band_b):
+    """ Calculates the sum over terms of
+    ``coeff[a, b, i, j]*xi[l1, l2]*(clf[i, l1]*clg[j, l2] +
+    clf[i, l2]*clg[j, l1])/2``, binned over ``l1`` and ``l2``, without
+    calculating ``xi`` explicitly.
+
+    All ``xi`` are integrals over angle of the product of the correlation
+    function of the masks and two Wigner functions for each of ``l1`` and
+    ``l2``. Hence, the Wigner functions can be binned (separately for ``l1``
+    and ``l2``) before multiplying and integrating them. The integrand is a
+    polynomial, so Gauss-Legendre integration is exact.
+
+    Args:
+        terms: list of ``(pcl_mask, clf, clg, coeffs)``, where ``coeffs`` is
+            a dictionary with keys ``'00'``, ``'0s'``, ``'pp'``, ``'mm'``.
+        lmax: maximum multipole.
+        nba, nbb: number of bands for ``l1`` and ``l2``.
+        band_a, band_b: result of :meth:`_get_band_weights` for ``l1`` and
+            ``l2``.
+
+    Returns:
+        Array with shape ``(ncls_a, ncls_b, nba, nbb)``.
+    """
+    same_bins = band_a is band_b
+    bands = [(nba, *band_a)] if same_bins else [(nba, *band_a),
+                                                (nbb, *band_b)]
+
+    # Write everything in terms of products of a single Wigner function for
+    # each l. 'pp' and 'mm' are half the sum and difference of the ones with
+    # spins (2,2) and (2,-2).
+    pcls = []
+    rows = {}  # Power spectra needed for each (s1, |s2|)
+    todo = {}  # Coefficients for each (i_pcl, spins, rows of f, rows of g)
+
+    def add_rows(spins, cl):
+        # Index of each power spectrum in the ones for these spins
+        lst = rows.setdefault((spins[0], abs(spins[1])), [])
+        ids = []
+        for c in cl:
+            for i, c2 in enumerate(lst):
+                if np.array_equal(c, c2):
+                    break
+            else:
+                i = len(lst)
+                lst.append(c)
+            ids.append(i)
+        return ids
+
+    for pcl, clf, clg, coeffs in terms:
+        for ip, p in enumerate(pcls):
+            if p is pcl or np.array_equal(p, pcl):
+                break
+        else:
+            ip = len(pcls)
+            pcls.append(pcl)
+        spin_coeffs = {}
+        if '00' in coeffs:
+            spin_coeffs[0, 0] = coeffs['00']
+        if '0s' in coeffs:
+            spin_coeffs[2, 0] = coeffs['0s']
+        cp, cm = coeffs.get('pp'), coeffs.get('mm')
+        if (cp is not None) or (cm is not None):
+            cp = 0 if cp is None else cp
+            cm = 0 if cm is None else cm
+            spin_coeffs[2, 2] = 0.5*(cp+cm)
+            spin_coeffs[2, -2] = 0.5*(cp-cm)
+        for spins, coeff in spin_coeffs.items():
+            # Keep only power spectra that contribute
+            nonzero = np.any(coeff != 0, axis=(0, 1))
+            nonzero = (nonzero & np.any(clf != 0, axis=1)[:, None] &
+                       np.any(clg != 0, axis=1)[None, :])
+            i_f = np.nonzero(np.any(nonzero, axis=1))[0]
+            i_g = np.nonzero(np.any(nonzero, axis=0))[0]
+            if len(i_f) == 0:
+                continue
+            coeff = coeff[:, :, i_f][:, :, :, i_g]
+            # Add up terms for the same power spectra
+            r_f, inv_f = np.unique(add_rows(spins, clf[i_f]),
+                                   return_inverse=True)
+            r_g, inv_g = np.unique(add_rows(spins, clg[i_g]),
+                                   return_inverse=True)
+            coeff = np.einsum('abij,ik,jl->abkl', coeff,
+                              np.eye(len(r_f))[inv_f], np.eye(len(r_g))[inv_g])
+            key = (ip, spins, tuple(r_f), tuple(r_g))
+            if key in todo:
+                todo[key] = todo[key]+coeff
+            elif (ip, spins, key[3], key[2]) in todo:
+                key = (ip, spins, key[3], key[2])
+                todo[key] = todo[key]+np.transpose(coeff, (0, 1, 3, 2))
+            else:
+                todo[key] = coeff
+
+    ncls_a, ncls_b = next(iter(terms[0][3].values())).shape[:2]
+    covar = np.zeros([ncls_a, ncls_b, nba, nbb])
+    if len(todo) == 0:
+        return covar
+
+    def select(ids):
+        # The rows of a term are usually consecutive. Keep a view in
+        # this case since copying can cost more than the integration.
+        if ids[-1]-ids[0]+1 == len(ids):
+            return slice(ids[0], ids[-1]+1)
+        return np.array(ids)
+
+    todo = [(ip, spins, coeff, select(i_f), select(i_g))
+            for (ip, spins, i_f, i_g), coeff in todo.items()]
+    ls = np.arange(len(pcls[0]))
+    pcls = np.array(pcls)*(2*ls+1)/(4*np.pi)
+    # Power spectra times weights for each binning
+    rows = {spins: [np.array(cl)*weight for _, _, weight in bands]
+            for spins, cl in rows.items()}
+    # Matrices integrated over angle for each term: f(l1)*g(l2) and, if it's
+    # not the transpose of that, g(l1)*f(l2).
+    sums = [[None, None] for _ in todo]
+
+    # Highest degree of the integrand is 2*lmax+lmax_mask, but mask multipoles
+    # above 2*lmax don't contribute.
+    pcls = pcls[:, :2*lmax+1]
+    ntheta = (2*lmax+pcls.shape[1]-1)//2+1
+    nhalf = (ntheta+1)//2
+    thetas = ut.ducc0.misc.GL_thetas(ntheta)[:nhalf]
+    weights = ut.ducc0.misc.GL_weights(ntheta, 1)[:nhalf]/(4*np.pi)
+    if ntheta % 2:  # theta=pi/2 is included twice
+        weights[-1] *= 0.5
+    no_band = np.zeros(pcls.shape[1], dtype=np.int32)
+    # Split into chunks of angles to limit memory use
+    nfunc = len(pcls) + sum((2 if s2 else 1)*len(cl)*nb
+                            for (_, s2), cls in rows.items()
+                            for cl, (nb, _, _) in zip(cls, bands))
+    nchunk = max(64, _MAX_BYTES_THETA//(16*nfunc))
+    for i0 in range(0, nhalf, nchunk):
+        chunk = slice(i0, i0+nchunk)
+        theta = thetas[chunk]
+        xi = _binned_wigner_d(0, 0, theta, pcls, 1, no_band)*weights[chunk]
+        xi = xi.reshape([len(pcls), -1])
+        # Shape [icl, band, theta]
+        funcs = _get_covar_functions(rows, theta, bands)
+        for tot, (i_pcl, spins, _, i_f, i_g) in zip(sums, todo):
+            pairs = [(i_f, i_g)]
+            if not same_bins:
+                pairs.append((i_g, i_f))
+            for k, (ia, ib) in enumerate(pairs):
+                nth = 2*len(theta)
+                part = np.dot(
+                    (funcs[spins][0][ia]*xi[i_pcl]).reshape([-1, nth]),
+                    funcs[spins][-1][ib].reshape([-1, nth]).T)
+                if tot[k] is None:
+                    tot[k] = part
+                else:
+                    tot[k] += part
+        del funcs
+
+    for tot, (_, _, coeff, _, _) in zip(sums, todo):
+        nf, ng = coeff.shape[2:]
+        fg = tot[0].reshape([nf, nba, ng, nbb])
+        covar += 0.5*np.einsum('abij,ipjq->abpq', coeff, fg)
+        if same_bins:
+            covar += 0.5*np.einsum('abij,iqjp->abpq', coeff, fg)
+        else:
+            gf = tot[1].reshape([ng, nba, nf, nbb])
+            covar += 0.5*np.einsum('abij,jpiq->abpq', coeff, gf)
+    return covar
+
+
 class NmtCovarianceWorkspace(object):
     """ :obj:`NmtCovarianceWorkspace` objects are used to compute and
     store the coupling coefficients needed to calculate the Gaussian
     covariance matrix of angular power spectra under the approximations
-    described in in `Garcia-Garcia et al. 2019
+    described in `Garcia-Garcia et al. 2019
     <https://arxiv.org/abs/1906.11765>`_ (see also
     `Efstathiou et al. 2003 <https://arxiv.org/abs/astro-ph/0307515>`_,
     and `Couchot et al. 2016 <https://arxiv.org/abs/1609.09730>`_).
+
+    Binned covariances normally use exact Gauss-Legendre integration of
+    mask correlation functions. Reading a FITS workspace, using Toeplitz
+    or assigning multipoles to multiple bands uses explicit coupling
+    matrices instead. Accessing the read-only coupling coefficients,
+    writing a workspace or requesting an unbinned covariance also requires
+    these matrices, each of which needs about
+    :math:`8(\\ell_{\\rm max}+1)^2` bytes.
 
     :obj:`NmtCovarianceWorkspace` objects may be constructed from a set
     of :obj:`~pymaster.field.NmtField` objects, describing the masks
@@ -333,6 +793,7 @@ class NmtCovarianceWorkspace(object):
             <https://arxiv.org/abs/2010.14344>`_ will be used.
             In that case, this quantity corresponds to
             :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper.
+            Note that binned covariances are slower with it.
         l_exact (:obj:`int`): If ``l_toeplitz>0``, it corresponds to
             :math:`\\ell_{\\rm exact}` in Fig. 3 of the paper.
             Ignored if ``l_toeplitz<=0``.
@@ -342,10 +803,13 @@ class NmtCovarianceWorkspace(object):
         fname (:obj:`str`): Input file name. If not `None`, the values of
             all input fields will be ignored, and all mode-coupling
             coefficients will be read from file.
+        mask_products (:class:`NmtMaskProducts`): Object used to calculate
+            the transforms of mask products. Use the same one to calculate
+            many covariances for fields that share some masks much faster.
     """
     def __init__(self, fla1, fla2, flb1=None, flb2=None,
                  l_toeplitz=-1, l_exact=-1,
-                 dl_band=-1, fname=None):
+                 dl_band=-1, fname=None, mask_products=None):
         if (fname is not None):
             self._read_from(fname)
             self._post_init()
@@ -367,82 +831,107 @@ class NmtCovarianceWorkspace(object):
         self.dl_band = dl_band
 
         self._post_init()
-        self._compute_coupling_coefficients(fla1, fla2, flb1, flb2)
+        self._compute_coupling_coefficients(fla1, fla2, flb1, flb2,
+                                            mask_products=mask_products)
+
+    def __setstate__(self, state):
+        if 'xiSS' in state:  # Workspaces pickled before lazy evaluation
+            state['_mask_pcls'] = {}
+            state['_xis'] = {k: state.pop('xi'+k)
+                             for k in ['SS', 'SN', 'NS', 'NN']}
+        self.__dict__.update(state)
+        for pair in self._xis.values():
+            self._freeze_xis(pair)
+
+    @staticmethod
+    def _freeze_xis(pair):
+        # NumPy drops this flag when pickling. Changes would be ignored
+        # when computing covariances directly from the mask spectra.
+        for xis in pair:
+            for xi in xis.values():
+                if xi is not None:
+                    xi.flags.writeable = False
+
+    def _set_mask_pcls(self, name, pcl_1122=None, pcl_1221=None):
+        self._mask_pcls[name] = [pcl_1122, pcl_1221]
+        self._xis.pop(name, None)
+
+    def _get_xis(self, name):
+        """ Returns matrices of coupling coefficients. They are only
+        calculated when needed for the first time.
+        """
+        if name not in self._xis:
+            pcls = self._mask_pcls[name]
+            self._xis[name] = self._get_covariance_xis(
+                pcl_1122=pcls[0], pcl_1221=pcls[1])
+            self._freeze_xis(self._xis[name])
+        return self._xis[name]
+
+    @property
+    def xiSS(self):
+        """ Signal-signal coupling coefficients."""
+        return self._get_xis('SS')
+
+    @property
+    def xiSN(self):
+        """ Signal-noise coupling coefficients."""
+        return self._get_xis('SN')
+
+    @property
+    def xiNS(self):
+        """ Noise-signal coupling coefficients."""
+        return self._get_xis('NS')
+
+    @property
+    def xiNN(self):
+        """ Noise-noise coupling coefficients."""
+        return self._get_xis('NN')
 
     def _post_init(self):
-        self._idxh = _NmtCovIdxHandler(self.spin_a1, self.spin_a2,
-                                       self.spin_b1, self.spin_b2)
+        self._idxh = _get_indices(self.spin_a1, self.spin_a2,
+                                  self.spin_b1, self.spin_b2)
         self.nclsa = self._idxh.nmaps[0] * self._idxh.nmaps[1]
         self.nclsb = self._idxh.nmaps[2] * self._idxh.nmaps[3]
 
     def _get_covariance_xis(self, *, pcl_1122=None, pcl_1221=None):
-        has_1122 = pcl_1122 is not None
-        has_1221 = pcl_1221 is not None
-
-        sp_comb = self._idxh.xi_sp_combs
-        if sp_comb is None:
-            raise ValueError("Invalid combination of spins: "
-                             f"({self.spin_a1}, {self.spin_a2},"
-                             f"{self.spin_b1}, {self.spin_b2})")
-        xi_eq = sp_comb[0] == sp_comb[1]
-        i_1122, i_1221 = -1, -1
-        if has_1122:
-            i_1122 = 0
-            if has_1221:
-                i_1221 = 1
-        elif has_1221:
-            i_1221 = 0
-
-        # Compute all MASTER coefficients needed for the covariance matrix
-        xis = [{}, {}]
-        if xi_eq:  # Both 1122 and 1221 require the same MASTER coefficients
-            pcls = []
-            if has_1122:
-                pcls.append(pcl_1122)
-            if has_1221:
-                pcls.append(pcl_1221)
-            pcls = np.array(pcls)
+        # Group Wick contractions by spin and avoid repeated matrices
+        # for identical masks. The arrays are read-only once cached.
+        keys = ('00', '0s', 'pp', 'mm')
+        xis = [dict.fromkeys(keys) for _ in range(2)]
+        groups = {}
+        for iw, pcl in enumerate([pcl_1122, pcl_1221]):
+            if pcl is not None:
+                spins = self._idxh.xi_sp_combs[iw]
+                groups.setdefault(spins, []).append((iw, pcl))
+        for spins, group in groups.items():
+            pcls = [p for _, p in group]
+            if len(pcls) == 2 and np.array_equal(*pcls):
+                pcls.pop()
             d = mt.get_master_coefficients(
-                pcls, self.lmax, sp_comb[0][0], sp_comb[0][1],
-                is_teb=False, pure_any=False,
+                np.array(pcls), self.lmax, *spins,
                 l_toeplitz=self.l_toeplitz, l_exact=self.l_exact,
                 dl_band=self.dl_band)
-            if has_1122:
-                xis[0] = {k: _sqz(d, k, i_1122)
-                          for k in ['00', '0s', 'pp', 'mm']}
-            if has_1221:
-                xis[1] = {k: _sqz(d, k, i_1221)
-                          for k in ['00', '0s', 'pp', 'mm']}
-        else:  # Different coefficients needed for 1122 and 1221
-            if has_1122:
-                d = mt.get_master_coefficients(
-                    pcl_1122[None, :], self.lmax, sp_comb[0][0], sp_comb[0][1],
-                    is_teb=False, pure_any=False,
-                    l_toeplitz=self.l_toeplitz, l_exact=self.l_exact,
-                    dl_band=self.dl_band)
-                xis[0] = {k: _sqz(d, k, 0) for k in ['00', '0s', 'pp', 'mm']}
-            if has_1221:
-                d = mt.get_master_coefficients(
-                    pcl_1221[None, :], self.lmax, sp_comb[1][0], sp_comb[1][1],
-                    is_teb=False, pure_any=False,
-                    l_toeplitz=self.l_toeplitz, l_exact=self.l_exact,
-                    dl_band=self.dl_band)
-                xis[1] = {k: _sqz(d, k, 0) for k in ['00', '0s', 'pp', 'mm']}
-
+            for i, (iw, _) in enumerate(group):
+                if i == len(pcls):
+                    xis[iw] = xis[0].copy()
+                else:
+                    xis[iw] = {k: _sqz(d, k, i) for k in keys}
         return xis
 
     @classmethod
     def from_fields(cls, fla1, fla2, flb1=None, flb2=None, *,
-                    l_toeplitz=-1, l_exact=-1, dl_band=-1):
+                    l_toeplitz=-1, l_exact=-1, dl_band=-1,
+                    mask_products=None):
         """ Creates an :obj:`NmtCovarianceWorkspace` object containing the
         mode-coupling coefficients of the Gaussian covariance
         between the power spectra of two pairs of
         :class:`~pymaster.field.NmtField` objects (``fla1``, ``fla2``,
         ``flb1``, and ``flb2``). Note that you can reuse this
         workspace for the covariance of power spectra between any
-        pairs of fields as long as the fields have the same masks
-        as those passed to this function, and as long as the binning
-        schemes used are also the same.
+        pairs of fields with the same masks, spins and harmonic resolution.
+        For catalogs, the noise terms also depend on the catalog data and
+        which fields are identical. Binning is chosen when evaluating the
+        covariance.
 
         Args:
             fla1 (:class:`~pymaster.field.NmtField`): First field contributing
@@ -462,15 +951,21 @@ class NmtCovarianceWorkspace(object):
                 <https://arxiv.org/abs/2010.14344>`_ will be used.
                 In that case, this quantity corresponds to
                 :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper.
+                Note that binned covariances are slower with it.
             l_exact (:obj:`int`): If ``l_toeplitz>0``, it corresponds to
                 :math:`\\ell_{\\rm exact}` in Fig. 3 of the paper.
                 Ignored if ``l_toeplitz<=0``.
             dl_band (:obj:`int`): If ``l_toeplitz>0``, this quantity
                 corresponds to :math:`\\Delta \\ell_{\\rm band}` in Fig.
                 3 of the paper. Ignored if ``l_toeplitz<=0``.
+            mask_products (:class:`NmtMaskProducts`): Object used to
+                calculate the transforms of mask products. Use the same one
+                to calculate many covariances for fields that share some
+                masks much faster.
         """
         return cls(fla1=fla1, fla2=fla2, flb1=flb1, flb2=flb2,
-                   l_toeplitz=l_toeplitz, l_exact=l_exact, dl_band=dl_band)
+                   l_toeplitz=l_toeplitz, l_exact=l_exact, dl_band=dl_band,
+                   mask_products=mask_products)
 
     @classmethod
     def from_file(cls, fname):
@@ -505,10 +1000,8 @@ class NmtCovarianceWorkspace(object):
         self.has_NS = np.array([False, False])
         self.has_NN = np.array([False, False])
 
-        self.xiSS = [{}, {}]
-        self.xiSN = [{}, {}]
-        self.xiNS = [{}, {}]
-        self.xiNN = [{}, {}]
+        self._mask_pcls = {}  # Only the matrices are stored
+        self._xis = {name: [{}, {}] for name in ['SS', 'SN', 'NS', 'NN']}
 
         for xilist, xiname in zip([self.xiSS, self.xiSN, self.xiNS, self.xiNN],
                                   ['', 'SN', 'NS', 'NN']):
@@ -523,6 +1016,7 @@ class NmtCovarianceWorkspace(object):
                             raise ValueError(
                                 f"{name} shape "
                                 "does not match expected dimensions")
+                        xi.flags.writeable = False
                         xilist[i][n1] = xi
         f.close()
         self.has_SN = [np.any([self.xiSN[i][k] is not None
@@ -538,15 +1032,17 @@ class NmtCovarianceWorkspace(object):
                        for i in range(2)]
         self.has_NN = np.array(self.has_NN)
 
-    def _compute_coupling_coefficients(self, fla1, fla2, flb1, flb2):
+    def _compute_coupling_coefficients(self, fla1, fla2, flb1, flb2,
+                                       mask_products=None):
         """ Computes coupling coefficients of the Gaussian covariance
         between the power spectra of two pairs of
         :class:`~pymaster.field.NmtField` objects (``fla1``, ``fla2``,
         ``flb1``, and ``flb2``). Note that you can reuse this
         workspace for the covariance of power spectra between any
-        pairs of fields as long as the fields have the same masks
-        as those passed to this function, and as long as the binning
-        schemes used are also the same.
+        pairs of fields with the same masks, spins and harmonic resolution.
+        For catalogs, the noise terms also depend on the catalog data and
+        which fields are identical. Binning is chosen when evaluating the
+        covariance.
 
         Args:
             fla1 (:class:`~pymaster.field.NmtField`): First field contributing
@@ -559,122 +1055,51 @@ class NmtCovarianceWorkspace(object):
                 second power spectrum.
             flb2 (:class:`~pymaster.field.NmtField`): As ``fla2`` for the
                 second power spectrum.
+            mask_products (:class:`NmtMaskProducts`): Object used to
+                calculate the transforms of mask products.
         """
+        self._mask_pcls = {name: [None, None]
+                           for name in ['SS', 'SN', 'NS', 'NN']}
+        self._xis = {}
         self.has_SN = np.array([False, False])
         self.has_NS = np.array([False, False])
         self.has_NN = np.array([False, False])
-        self.xiSN = [{k: None for k in ['00', '0s', 'pp', 'mm']}
-                     for _ in range(2)]
-        self.xiNS = [{k: None for k in ['00', '0s', 'pp', 'mm']}
-                     for _ in range(2)]
-        self.xiNN = [{k: None for k in ['00', '0s', 'pp', 'mm']}
-                     for _ in range(2)]
         if np.any([fla1.anisotropic_mask, fla2.anisotropic_mask,
                    flb1.anisotropic_mask, flb2.anisotropic_mask]):
             raise NotImplementedError("Covariance matrix estimation not "
                                       "implemented for anisotropic weights.")
 
         lmax = fla1.ainfo.lmax
-        lmax_mask = fla1.ainfo_mask.lmax
-        self.lmax = lmax
-        self.lmax_mask = lmax_mask
         ut._toeplitz_sanity(self.l_toeplitz, self.l_exact, self.dl_band,
                             lmax, fla1, flb1)
 
-        s11_lm, _ = _get_mask_prod_alm(fla1, flb1)
-        s22_lm, _ = _get_mask_prod_alm(fla2, flb2)
-        s12_lm, _ = _get_mask_prod_alm(fla1, flb2)
-        s21_lm, _ = _get_mask_prod_alm(fla2, flb1)
-        pcl_mask_S11_S22 = hp.alm2cl(s11_lm, s22_lm, lmax=lmax_mask)
-        pcl_mask_S12_S21 = hp.alm2cl(s12_lm, s21_lm, lmax=lmax_mask)
+        if mask_products is None:
+            mask_products = NmtMaskProducts()
+        self.lmax_mask = mask_products._get_lmax(fla1)
+        self._set_mask_pcls(
+            'SS',
+            pcl_1122=mask_products.get_pcl(fla1, flb1, fla2, flb2),
+            pcl_1221=mask_products.get_pcl(fla1, flb2, fla2, flb1))
 
-        self.xiSS = self._get_covariance_xis(pcl_1122=pcl_mask_S11_S22,
-                                             pcl_1221=pcl_mask_S12_S21)
-
-        # Compute coupling coefficients for catalog-based field combinations
-        is_catalog_any = (_is_catalog(fla1) or _is_catalog(fla2) or
-                          _is_catalog(flb1) or _is_catalog(flb2))
-        if not is_catalog_any:
-            return
-
-        has_1122_NS = has_1221_NS = has_1122_SN = has_1221_SN = False
-        has_1122_NN = has_1221_NN = False
-        pcl_mask_N11_S22 = None
-        pcl_mask_N12_S21 = None
-        pcl_mask_S11_N22 = None
-        pcl_mask_S12_N21 = None
-        pcl_mask_N11_N22 = None
-        pcl_mask_N12_N21 = None
-
-        lmx = fla1.ainfo_mask.lmax
-        n11_lm = None
-        n22_lm = None
-
-        if ((fla1 is flb1) or (fla1 is flb2)) and _is_catalog(fla1):
-            n11_lm = fla1.get_catalog_variance_alm()
-        if ((fla2 is flb1) or (fla2 is flb2)) and _is_catalog(fla2):
-            if (n11_lm is not None) and (fla2 is fla1):
-                n22_lm = n11_lm
-            else:
-                n22_lm = fla2.get_catalog_variance_alm()
-
-        # Here's some horrible combinatorics
-        if fla1 is flb1 and _is_catalog(fla1) and _is_catalog(flb1):
-            has_1122_NS = True
-            # Calculate pcl_mask_N11_S22
-            pcl_mask_N11_S22 = hp.alm2cl(n11_lm, s22_lm, lmax=lmx)
-            if fla2 is flb2 and _is_catalog(fla2) and _is_catalog(flb2):
-                has_1122_NN = True
-                # Calculate pcl_mask_N11_N22
-                pcl_mask_N11_N22 = hp.alm2cl(n11_lm, n22_lm, lmax=lmx)
-                if fla1 is fla2 and not fla1.is_clustering:
-                    # Correct the four-point cumulant
-                    prefac = 1/(4*np.pi)
-                    corr_noise = prefac * np.sum(
-                        (np.sum(fla1.field**2,
-                                axis=0)/fla1.nmaps)**2
-                        )
-                    pcl_mask_N11_N22 = pcl_mask_N11_N22 - corr_noise
-        if fla2 is flb2 and _is_catalog(fla2) and _is_catalog(flb2):
-            has_1122_SN = True
-            # Calculate pcl_mask_S11_N22
-            pcl_mask_S11_N22 = hp.alm2cl(s11_lm, n22_lm)
-        if fla1 is flb2 and _is_catalog(fla1) and _is_catalog(flb2):
-            has_1221_NS = True
-            # Calculate pcl_mask_N12_S21
-            pcl_mask_N12_S21 = hp.alm2cl(n11_lm, s21_lm, lmax=lmx)
-            if fla2 is flb1 and _is_catalog(fla2) and _is_catalog(flb1):
-                has_1221_NN = True
-                # Calcuate pcl_mask_N12_N21
-                pcl_mask_N12_N21 = hp.alm2cl(n11_lm, n22_lm, lmax=lmx)
-                if fla1 is fla2 and not fla1.is_clustering:
-                    # Correct the four-point cumulant
-                    prefac = 1/(4*np.pi)
-                    corr_noise = prefac * np.sum(
-                        (np.sum(fla1.field**2,
-                                axis=0)/fla1.nmaps)**2
-                        )
-                    pcl_mask_N12_N21 = pcl_mask_N12_N21 - corr_noise
-        if fla2 is flb1 and _is_catalog(fla1) and _is_catalog(flb1):
-            has_1221_SN = True
-            # Calculate pcl_mask_S12_N21
-            pcl_mask_S12_N21 = hp.alm2cl(s12_lm, n22_lm)
-
-        self.has_NS = np.array([has_1122_NS, has_1221_NS])
-        self.has_SN = np.array([has_1122_SN, has_1221_SN])
-        self.has_NN = np.array([has_1122_NN, has_1221_NN])
-
-        # TODO: we are not taking advantage of cases
-        # when fla1=fla2 or flb1=flb2
-        if self.has_NS.any():
-            self.xiNS = self._get_covariance_xis(
-                pcl_1122=pcl_mask_N11_S22, pcl_1221=pcl_mask_N12_S21)
-        if self.has_SN.any():
-            self.xiSN = self._get_covariance_xis(
-                pcl_1122=pcl_mask_S11_N22, pcl_1221=pcl_mask_S12_N21)
-        if self.has_NN.any():
-            self.xiNN = self._get_covariance_xis(
-                pcl_1122=pcl_mask_N11_N22, pcl_1221=pcl_mask_N12_N21)
+        # A noise contraction requires the same catalog on both sides.
+        mp = mask_products
+        lmx = self.lmax_mask
+        for iw, (b1, b2) in enumerate([(flb1, flb2), (flb2, flb1)]):
+            n1 = fla1 is b1 and _is_catalog(fla1)
+            n2 = fla2 is b2 and _is_catalog(fla2)
+            if n1:
+                i1 = mp._variance_index(fla1)
+                self.has_NS[iw] = True
+                self._mask_pcls['NS'][iw] = mp._cross_spectrum(
+                    i1, mp._get_prod_index(fla2, b2), lmx)
+            if n2:
+                i2 = mp._variance_index(fla2)
+                self.has_SN[iw] = True
+                self._mask_pcls['SN'][iw] = mp._cross_spectrum(
+                    mp._get_prod_index(fla1, b1), i2, lmx)
+            if n1 and n2:
+                self.has_NN[iw] = True
+                self._mask_pcls['NN'][iw] = mp._cross_spectrum(i1, i2, lmx)
 
     def write_to(self, fname):
         """ Writes the contents of an :obj:`NmtCovarianceWorkspace`
@@ -796,76 +1221,138 @@ class NmtCovarianceWorkspace(object):
                              "than the covariance workspace."
                              f" Expected {self.lmax}, but got ({wa.lmax}, {wb.lmax}).")  # noqa: E501
 
-        # Symmetrized power spectra
-        cla1b1 = np.array(cla1b1)
-        cla1b2 = np.array(cla1b2)
-        cla2b1 = np.array(cla2b1)
-        cla2b2 = np.array(cla2b2)
-        clprod_1122 = cla1b1[:, None, :, None] * cla2b2[None, :, None, :]
-        clprod_1122 = 0.5*(clprod_1122 + np.swapaxes(clprod_1122, 2, 3))
-        clprod_1221 = cla1b2[:, None, :, None] * cla2b1[None, :, None, :]
-        clprod_1221 = 0.5*(clprod_1221 + np.swapaxes(clprod_1221, 2, 3))
-        clt1122_NS = 0.5*(cla2b2[:, None, :]+cla2b2[:, :, None])
-        clt1221_NS = 0.5*(cla2b1[:, None, :]+cla2b1[:, :, None])
-        clt1122_SN = 0.5*(cla1b1[:, None, :]+cla1b1[:, :, None])
-        clt1221_SN = 0.5*(cla1b2[:, None, :]+cla1b2[:, :, None])
-        nba = self.lmax+1 if coupled else wa.nbands
-        nbb = self.lmax+1 if coupled else wb.nbands
-        len_a = wa.ncls * nba
-        len_b = wb.ncls * nbb
+        nl = self.lmax+1
+        cls = [[np.array(cl)[:, :nl] for cl in cl_pair]
+               for cl_pair in [(cla1b1, cla2b2), (cla1b2, cla2b1)]]
+        one = np.ones([1, nl])
+        nba, nbb = wa.nbands, wb.nbands
 
-        covar = np.zeros([self.nclsa, self.nclsb, nba, nbb])
-        for ia in range(self.nclsa):
-            for ib in range(self.nclsb):
-                cov = np.zeros([self.lmax+1, self.lmax+1])
-                # Signal=signal
-                for (i, j), sign, sxi in zip(*self._idxh.info_SS_1122[ia][ib]):
-                    cov += (sign * clprod_1122[i, j] * self.xiSS[0][sxi])
-                for (i, j), sign, sxi in zip(*self._idxh.info_SS_1221[ia][ib]):
-                    cov += (sign * clprod_1221[i, j] * self.xiSS[1][sxi])
-                # Signal-noise
-                if self.has_SN[0]:  # 1122
-                    for i, sign, sxi in zip(*self._idxh.info_SN_1122[ia][ib]):
-                        cov += sign*self.xiSN[0][sxi]*clt1122_SN[i]
-                if self.has_SN[1]:  # 1221
-                    for i, sign, sxi in zip(*self._idxh.info_SN_1221[ia][ib]):
-                        cov += sign*self.xiSN[1][sxi]*clt1221_SN[i]
-                # Noise-signal
-                if self.has_NS[0]:  # 1122
-                    for i, sign, sxi in zip(*self._idxh.info_NS_1122[ia][ib]):
-                        cov += sign*self.xiNS[0][sxi]*clt1122_NS[i]
-                if self.has_NS[1]:  # 1221
-                    for i, sign, sxi in zip(*self._idxh.info_NS_1221[ia][ib]):
-                        cov += sign*self.xiNS[1][sxi]*clt1221_NS[i]
-                # Noise-noise
-                if self.has_NN[0]:  # 1122
-                    sign, sxi = self._idxh.info_NN_1122[ia][ib]
-                    if sxi is not None:
-                        cov += sign*self.xiNN[0][sxi]
-                if self.has_NN[1]:  # 1221
-                    sign, sxi = self._idxh.info_NN_1221[ia][ib]
-                    if sxi is not None:
-                        cov += sign*self.xiNN[1][sxi]
+        # All terms contributing to the covariance, as
+        # [name, i_wick, clf, clg, coeffs]
+        terms = []
+        for iw in range(2):  # Loop over Wick contractions (1122 and 1221)
+            clf, clg = cls[iw]
+            wick = ['1122', '1221'][iw]
+            for name, has, cf, cg in [('SS', True, clf, clg),
+                                      ('SN', self.has_SN[iw], clf, one),
+                                      ('NS', self.has_NS[iw], one, clg),
+                                      ('NN', self.has_NN[iw], one, one)]:
+                if has:
+                    info = getattr(self._idxh, f'info_{name}_{wick}')
+                    terms.append((name, iw, cf, cg,
+                                  self._get_term_coeffs(info, cf, cg)))
 
-                # Bin if needed
-                if not coupled:
-                    # Bin rows and transpose
-                    cov = np.array([wb.bins.bin_cell(row) for row in cov]).T
-                    # Bin former columns and transpose back
-                    cov = np.array([wa.bins.bin_cell(col) for col in cov]).T
+        if coupled:
+            covar = np.zeros(nl**2*self.nclsa*self.nclsb)
+            self._add_unbinned_terms(covar, terms)
+            return covar.reshape([nl*self.nclsa, nl*self.nclsb])
 
-                covar[ia, ib, :, :] = cov
+        covar = self._bin_terms_direct(terms, wa.bins, wb.bins)
+        if covar is None:  # Use coupling matrices
+            covar = np.zeros([self.nclsa, self.nclsb, nba, nbb])
+            for name, iw, cf, cg, coeffs in terms:
+                self._add_covar_terms(covar, self._get_xis(name)[iw], cf, cg,
+                                      coeffs, wa.bins, wb.bins)
 
         # [Nl, Np, Nl, Np]
         covar = np.transpose(covar, axes=[2, 0, 3, 1])
         # Flatten both sides
-        covar = covar.reshape([len_a, len_b])
-        # Decouple if needed
-        if not coupled:
-            imcma = np.linalg.inv(wa.mcm_binned)
-            imcmb = np.linalg.inv(wb.mcm_binned)
-            covar = np.einsum('ik,jl,kl->ij', imcma, imcmb, covar)
+        covar = covar.reshape([wa.ncls * nba, wb.ncls * nbb])
+        # Decouple
+        covar = np.linalg.solve(wa.mcm_binned, covar)
+        covar = np.linalg.solve(wb.mcm_binned, covar.T).T
         return covar
+
+    def _get_term_coeffs(self, info, clf, clg):
+        """ Collects the coefficients of all terms involving each matrix of
+        coupling coefficients, as ``coeffs[xi][ia, ib, i, j]``, where ``i``
+        and ``j`` are indices of ``clf`` and ``clg``.
+        """
+        coeffs = {}
+        for ia in range(self.nclsa):
+            for ib in range(self.nclsb):
+                if isinstance(info[ia][ib][0], np.ndarray):
+                    terms = zip(*info[ia][ib])
+                else:  # Noise-noise: a single term with no indices
+                    sign, sxi = info[ia][ib]
+                    terms = [] if sxi is None else [((0, 0), sign, sxi)]
+                for ids, sign, sxi in terms:
+                    if np.ndim(ids) == 0:
+                        # Signal-noise or noise-signal. In both cases one of
+                        # clf and clg has a single element.
+                        ids = np.unravel_index(ids, (len(clf), len(clg)))
+                    if sxi not in coeffs:
+                        coeffs[sxi] = np.zeros([self.nclsa, self.nclsb,
+                                                len(clf), len(clg)])
+                    coeffs[sxi][ia, ib, ids[0], ids[1]] += sign
+        return coeffs
+
+    def _bin_terms_direct(self, terms, bins_a, bins_b):
+        """ Calculates the binned covariance from the correlation functions of
+        the masks, without using matrices of coupling coefficients.
+        Returns ``None`` if this isn't possible.
+        """
+        if ((not self._mask_pcls) or self.l_toeplitz > 0 or
+                not ut.HAVE_DUCC):
+            return None
+        band_a = _get_band_weights(bins_a, self.lmax)
+        if bins_b is bins_a:
+            band_b = band_a
+        else:
+            band_b = _get_band_weights(bins_b, self.lmax)
+        if (band_a is None) or (band_b is None):
+            return None
+        nba, nbb = bins_a.get_n_bands(), bins_b.get_n_bands()
+        if nba == nbb and all(map(np.array_equal, band_a, band_b)):
+            band_b = band_a
+        return _bin_covar_terms(
+            [(self._mask_pcls[name][iw], cf, cg, coeffs)
+             for name, iw, cf, cg, coeffs in terms],
+            self.lmax, nba, nbb, band_a, band_b)
+
+    def _add_unbinned_terms(self, covar, terms):
+        """ Group the separable products by coupling matrix, so that each
+        matrix only requires one pass through the unbinned covariance.
+        """
+        groups = {}
+        for name, iw, clf, clg, coeffs in terms:
+            xis = self._get_xis(name)[iw]
+            for key, coeff in coeffs.items():
+                xi = xis[key]
+                _, rows, cols = groups.setdefault(id(xi), (xi, [], []))
+                # Each column spectrum at l2 multiplies a linear combination
+                # of spectra at l1. Include both orderings with weight 1/2.
+                for cf, cg, c in [(clf, clg, coeff),
+                                  (clg, clf, coeff.swapaxes(2, 3))]:
+                    for col, row in zip(cg, np.einsum('abij,il->jabl', c, cf)):
+                        if not np.any(col) or not np.any(row):
+                            continue
+                        for i, prev in enumerate(cols):
+                            if np.array_equal(col, prev):
+                                rows[i] += row
+                                break
+                        else:
+                            cols.append(col)
+                            rows.append(row)
+
+        for xi, rows, cols in groups.values():
+            if rows:
+                r = np.stack(rows, axis=2).reshape([-1, self.lmax+1])
+                lib.add_unbinned_covar(self.nclsa, self.nclsb, xi,
+                                       0.5*r, np.array(cols), covar)
+
+    def _add_covar_terms(self, covar, xis, clf, clg, coeffs, bins_a, bins_b):
+        """ Adds to ``covar`` all terms of the form
+        ``s*xi[l1, l2]*(clf[i, l1]*clg[j, l2]+clf[i, l2]*clg[j, l1])/2``,
+        binned over ``l1`` and ``l2``.
+        """
+        for sxi, coeff in coeffs.items():
+            xi = xis[sxi]
+            # The binned matrices have shape (nf, nba, ng, nbb)
+            cov = _bin_both_sides(xi, clf, clg, bins_a, bins_b)
+            covar += 0.5*np.einsum('abij,ipjq->abpq', coeff, cov)
+            cov = _bin_both_sides(xi, clg, clf, bins_a, bins_b)
+            covar += 0.5*np.einsum('abij,jpiq->abpq', coeff, cov)
 
 
 class NmtCovarianceWorkspaceFlat(object):
@@ -894,7 +1381,8 @@ class NmtCovarianceWorkspaceFlat(object):
             second power spectrum. If ``None``, it will be set to
             ``fla2``.
         bin_b (:class:`~pymaster.bins.NmtBinFlat`): Binning scheme for the
-            second power spectrum. If ``None``, ``bin_a`` will be used.
+            second power spectrum. Defaults to ``bin_a`` and must have
+            the same band edges.
         fname (:obj:`str`): Input file name. If not `None`, the values of
             all input fields will be ignored, and all mode-coupling
             coefficients will be read from file.
@@ -948,7 +1436,8 @@ class NmtCovarianceWorkspaceFlat(object):
                 second power spectrum. If ``None``, it will be set to
                 ``fla2``.
             bin_b (:class:`~pymaster.bins.NmtBinFlat`): Binning scheme for the
-                second power spectrum. If ``None``, ``bin_a`` will be used.
+                second power spectrum. Defaults to ``bin_a`` and must have
+                the same band edges.
         """
         return cls(fla1, fla2, bin_a, flb1=flb1, flb2=flb2, bin_b=bin_b)
 
@@ -1036,7 +1525,8 @@ class NmtCovarianceWorkspaceFlat(object):
                 second power spectrum. If ``None``, it will be set to
                 ``fla2``.
             bin_b (:class:`~pymaster.bins.NmtBinFlat`): Binning scheme for the
-                second power spectrum. If ``None``, ``bin_a`` will be used.
+                second power spectrum. Defaults to ``bin_a`` and must have
+                the same band edges.
         """
         if flb1 is None:
             flb1 = fla1
@@ -1269,7 +1759,12 @@ def get_iNKA_cell(fla, flb, cl_guess=None, w=None):
     use_map_product = fla.is_compatible(flb)
 
     if use_map_product:
-        wawb = np.mean(fla.get_mask()*flb.get_mask())
+        ma, mb = fla.get_mask(), flb.get_mask()
+        if fla.minfo.is_healpix:
+            wawb = np.mean(ma*mb)
+        else:
+            # CAR pixels have unequal areas and may cover only a patch.
+            wawb = fla.minfo.si.dot_map(ma, mb)/(4*np.pi)
     else:
         lmax = fla.ainfo_mask.lmax
         walm = fla.get_mask_alms()
@@ -1298,9 +1793,8 @@ def get_iNKA_cell(fla, flb, cl_guess=None, w=None):
     else:
         # We'll need to calculate the MCM if not available
         if w is None:
-            # Just some token bins that go to the right lmax
-            b = NmtBin.from_lmax_linear(
-                fla.ainfo.lmax, nlb=int(fla.ainfo.lmax//10))
+            # Only the unbinned coupling matrix is used.
+            b = NmtBin.from_edges([0], [fla.ainfo.lmax+1])
             w = NmtWorkspace.from_fields(fla, flb, b)
         pcl_ab = w.couple_cell(cl_guess)
 

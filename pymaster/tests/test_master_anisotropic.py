@@ -173,3 +173,15 @@ def test_anisotropic_weighting():
     test_sas = comp_cl(clsas_m, clsas_e, clsas_t)
 
     assert np.all([test_0sa, test_sa0, test_sasa, test_ssa, test_sas])
+
+
+def test_anisotropic_field_order():
+    rng = np.random.default_rng(42)
+    mask = rng.uniform(.1, 1., 12*16**2)
+    f = nmt.NmtField(mask, None, spin=0)
+    g = nmt.NmtField(mask, None, spin=2, mask_22=2*mask,
+                     mask_12=mask*rng.uniform(-.3, .3, len(mask)))
+    b = nmt.NmtBin.from_lmax_linear(47, 5)
+    w1 = nmt.NmtWorkspace.from_fields(f, g, b)
+    w2 = nmt.NmtWorkspace.from_fields(g, f, b)
+    assert np.allclose(w1.mcm, w2.mcm, rtol=0, atol=1E-14)

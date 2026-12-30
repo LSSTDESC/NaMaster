@@ -1,3 +1,4 @@
+import healpy as hp
 import numpy as np
 import pytest
 import pymaster as nmt
@@ -106,3 +107,73 @@ def test_ducc_catalog2alm():
 
     assert np.all(np.absolute(alm_cat_0[0] - alm_in[0]) < 1E-4)
     assert np.all(np.absolute(alm_cat_2[:2] - alm_in[1:3]) < 1E-4)
+
+
+@pytest.mark.parametrize('spin', [0, 2])
+def test_map2alm_empty_rings(spin):
+    # Rings where the map is zero are skipped
+    nside = 32
+    npix = hp.nside2npix(nside)
+    th, _ = hp.pix2ang(nside, np.arange(npix))
+    minfo = nmt.NmtMapInfo(None, [npix])
+    ainfo = nmt.NmtAlmInfo(3*nside-1)
+    mp = np.random.default_rng(1).normal(size=(2 if spin else 1, npix))
+    # Sum of two maps with different empty rings
+    alm = nmt.utils.map2alm(mp, spin, minfo, ainfo, n_iter=0)
+    alm2 = sum(nmt.utils.map2alm(mp*sel, spin, minfo, ainfo, n_iter=0)
+               for sel in [th < 1, (th >= 1) & (th < 2), th >= 2])
+    assert np.amax(np.abs(alm-alm2)) < 1E-12*np.amax(np.abs(alm))
+    alm = nmt.utils.map2alm(mp*0, spin, minfo, ainfo, n_iter=0)
+    assert np.all(alm == 0)
+
+
+@pytest.mark.parametrize('lmax', [0, 1, 50, 513])
+def test_alm2cl(lmax):
+    rng = np.random.default_rng(1234)
+    n = hp.Alm.getsize(lmax)
+    alms = rng.normal(size=(2, n))+1j*rng.normal(size=(2, n))
+    alms[:, :lmax+1] = alms[:, :lmax+1].real
+    cl = nmt.utils._alm2cl(*alms, lmax)
+    assert np.array_equal(cl, nmt.utils._alm2cl(*alms, lmax))
+    assert np.allclose(cl,
+                       hp.alm2cl(*alms, lmax=lmax), rtol=1E-13, atol=1E-15)
+
+
+def test_binned_wigner_d():
+    lmax = 30
+    theta = np.linspace(0, np.pi/2, 20)
+    c = np.cos(theta)
+    band = np.full(lmax+1, -1, dtype=np.int32)
+    band[[3, 7]] = 0
+    band[2] = 1
+    cl = np.random.default_rng(1234).normal(size=(2, lmax+1))
+
+    def get(s1, s2):
+        return nmt.nmtlib.binned_wigner_d(
+            s1, s2, theta, cl, 2, band,
+            2*2*2*len(theta)).reshape([2, 2, 2, -1])
+
+    p = np.array([np.polynomial.legendre.Legendre.basis(ell)(c)
+                  for ell in range(8)])
+    d = get(0, 0)
+    for i in range(2):
+        band0 = cl[i, 3]*p[3]+cl[i, 7]*p[7]
+        assert np.allclose(d[i, 0], [band0, -band0], atol=1E-14)
+        assert np.allclose(d[i, 1], [cl[i, 2]*p[2]]*2, atol=1E-14)
+        assert np.allclose(get(2, 0)[i, 1, 0],
+                           cl[i, 2]*np.sqrt(6)/4*(1-c**2), atol=1E-14)
+        assert np.allclose(get(2, 2)[i, 1, 0],
+                           cl[i, 2]*(1+c)**2/4, atol=1E-14)
+        assert np.allclose(get(2, -2)[i, 1, 0],
+                           cl[i, 2]*(1-c)**2/4, atol=1E-14)
+        assert np.allclose(get(2, -2)[i, 0, 0],
+                           cl[i, 3]*(1-c)**2/4*(3*c+2) +
+                           cl[i, 7]*_wigner_d7(c), atol=1E-13)
+    with pytest.raises(RuntimeError):
+        get(1, 2)
+
+
+def _wigner_d7(c):
+    # d^7_{2,-2} in terms of Jacobi polynomials
+    from scipy.special import eval_jacobi
+    return ((1-c)/2)**2*eval_jacobi(5, 4, 0, c)

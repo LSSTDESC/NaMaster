@@ -9,6 +9,11 @@ def get_master_coefficients(pcl_mask, lmax, spin1, spin2,
     Calculate the master coefficients for a set of mask power spectra
     and a given set of spin and purification combinations.
 
+    Unless the Toeplitz approximation is used, no approximations are made, with
+    a cost that scales like :math:`\\ell_{\\rm max}^2`. It uses recursions
+    between the elements of each matrix, so elements that are much smaller
+    than the ones around them have larger fractional errors.
+
     Args:
         pcl_mask (`array`): The power spectrum of the mask(s). You
             can provide multiple masks at once by passing a 2D array
@@ -27,7 +32,9 @@ def get_master_coefficients(pcl_mask, lmax, spin1, spin2,
             approximation described in `Louis et al. 2020
             <https://arxiv.org/abs/2010.14344>`_ will be used.
             In that case, this quantity corresponds to
-            :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper.
+            :math:`\\ell_{\\rm toeplitz}` in Fig. 3 of that paper. Note
+            that this is not faster than the exact calculation. It is
+            ignored if ``pure_any`` is ``True``.
         l_exact (:obj:`int`): If ``l_toeplitz>0``, it corresponds to
             :math:`\\ell_{\\rm exact}` in Fig. 3 of the paper.
             Ignored if ``l_toeplitz<=0``.
@@ -55,6 +62,13 @@ def get_master_coefficients(pcl_mask, lmax, spin1, spin2,
         to the coefficients when one of the fields is purified. The third set
         corresponds to the coefficients when both fields are purified.
     """
+    if lmax < 0 or not pcl_mask.size:
+        raise ValueError("Need a non-negative lmax and a mask spectrum")
+    if not pure_any and l_toeplitz > 0:
+        if l_exact < 0 or l_toeplitz > lmax:
+            raise ValueError("The Toeplitz approximation needs l_exact >= 0 "
+                             "and l_toeplitz <= lmax")
+
     # Give mask power spectra the right shape
     in1d = pcl_mask.ndim == 1
     if in1d:
@@ -89,7 +103,7 @@ def get_master_coefficients(pcl_mask, lmax, spin1, spin2,
     d = lib.get_xis(int(lmax), int(lmax_mask), pcl_mask,
                     int(spin1), int(spin2), int(pure_any),
                     int(is_teb), int(l_toeplitz),
-                    int(l_exact), int(dl_band), size)
+                    int(l_exact), int(dl_band), int(size))
     d = d.reshape((n_xis, nmask, nls, nls))
     if in1d:
         d = d.reshape((n_xis, nls, nls))
@@ -117,7 +131,7 @@ def get_master_coefficients(pcl_mask, lmax, spin1, spin2,
 
 
 def get_general_coupling_matrix(pcl_mask, s1, s2, n1, n2,
-                                parity="all"):
+                                parity="all", *, lmax=None):
     """ Returns a general mode-coupling matrix of the form
 
     .. math::
@@ -138,6 +152,10 @@ def get_general_coupling_matrix(pcl_mask, s1, s2, n1, n2,
     :math:`P_L=(1+(-1)^L)/2` if ``parity="even"``,
     and :math:`P_L=(1-(-1)^L)/2` if ``parity="odd"``.
 
+    As in earlier versions, rows and columns below
+    :math:`\\max(s_1,s_2,n_1,n_2)` are set to zero. For unequal spins
+    this common cutoff can exclude nonzero terms of the sum above.
+
     Args:
         pcl_mask (`array`): 1D array containing the power spectrum
           of the masks :math:`\\tilde{C}_\\ell^{uw}`.
@@ -146,14 +164,16 @@ def get_general_coupling_matrix(pcl_mask, s1, s2, n1, n2,
         n1 (:obj:`int`): spin index :math:`n_1` above.
         n2 (:obj:`int`): spin index :math:`n_2` above.
         parity (:obj:`str`): One of ``"all"``, ``"even"``,
-            ``"odd"``. of ``both``. Determines the parity
+            ``"odd"``, or ``"both"``. Determines the parity
             of the mode-coupling matrix. If ``both``,
             both even and odd matrices are returned in a
-            3D array of shape ``[2, nl, nl]``,
+            3D array of shape ``[2, nl, nl]``.
+        lmax (:obj:`int`): Maximum output multipole. Defaults to the
+            maximum multipole of the input mask spectrum.
 
     Returns:
         (`array`): 2D array of shape ``[nl, nl]``, where ``nl`` is
-        the size of ``pcl_mask``, containing the mode-coupling
+        ``lmax+1``, containing the mode-coupling
         matrix for multipoles from 0 to ``nl-1``. If ``parity`` is
         ``"both"``, a 3D array of shape ``[2, nl, nl]`` is returned,
         where the the even and odd matrices are returned in the first
@@ -171,7 +191,10 @@ def get_general_coupling_matrix(pcl_mask, s1, s2, n1, n2,
     else:
         raise ValueError("`parity` must be \"all\", "
                          "\"even\", \"odd\", or \"both\".")
-    lmax = len(pcl_mask)-1
+    if lmax is None:
+        lmax = len(pcl_mask)-1
+    if lmax < 0 or not len(pcl_mask):
+        raise ValueError("Need a non-negative lmax and a mask spectrum")
     size = (lmax+1)**2
     if par == 2:
         size *= 2

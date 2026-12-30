@@ -1,3 +1,30 @@
+# Unreleased
+- Fast exact calculation of all curved-sky mode-coupling coefficients, scaling as lmax^2
+- Removed the unused `lfac` member of `nmt_master_calculator`. C clients using this structure must be recompiled
+- Fixed purification when `lmax_mask` differs from `lmax`
+- Fixed mode-coupling coefficients of spin-s fields (s different from 0 or 2) with purified spin-2 ones when the latter is the second field
+- The mask power spectrum can be shorter than lmax. General coupling matrices accept an optional output `lmax`, and workspace FITS files preserve the mask band limit
+- Fixed the spin sign for the B component of an anisotropic mask on the first field
+- Reduced peak memory by writing MASTER coefficients directly into NumPy arrays
+- Much faster Gaussian covariances (`NmtCovarianceWorkspace.gaussian_covariance`), using less memory
+- Binned Gaussian covariances are calculated directly from the correlation functions of the masks, without computing or storing any coupling matrices. These are only calculated when needed (for `coupled=True`, with the Toeplitz approximation, or to write them to file). The attributes `xiSS`, `xiSN`, `xiNS` and `xiNN` of `NmtCovarianceWorkspace` are now read-only
+- Fixed the sky fraction used by `get_iNKA_cell` on CAR maps and its automatic workspace for `lmax < 10`
+- Faster unbinned Gaussian covariances (`coupled=True`)
+- Added `NmtMaskProducts`, to share transforms of mask products and catalog noise between all the blocks of a covariance matrix, and optionally do them without iterations or up to a lower multipole
+- Fixed missing noise terms in covariances where the second field is a catalog and also the third one, but the first one is not a catalog
+- Fixed error when writing covariance workspaces for catalogs with noise terms in only one of the Wick contractions
+- Flat-sky mode-coupling matrices and covariance coupling coefficients calculated with FFTs rather than sums over all pairs of pixels
+- Fixed flat-sky mode-coupling matrices of spin fields for masks that aren't symmetric (negative frequencies were reflected incorrectly). This also affects spin covariance coefficients for bands including Nyquist modes on both axes
+- Fixed assignment of Fourier modes in gaps between flat-sky bands. Flat-sky covariances now reject mismatched band edges and patch sizes
+- Fixed flat-sky covariances for bands with many wavevectors (integer overflow)
+- Fixed flat-sky mask apodization for pixels that aren't square, and for scales larger than the patch
+- Fixed out-of-bounds memory access for invalid Toeplitz parameters and negative multipoles
+- Faster mask apodization. This also fixes pixels near the poles missed by the "Smooth" apodization, and errors for some apodization scales close to the pixel size
+- Faster contaminant deprojection with many templates
+- Faster binning of mode-coupling matrices
+- Transforms of maps to harmonic coefficients skip rings where the map is zero
+- Fixed out-of-bounds read when reading flat-sky workspaces from file
+
 # v3.0
 - Implemented covariances for catalog-based fields (#247)
 - Implemented method to calculate C_ells needed in the iNKA covariance (#246)

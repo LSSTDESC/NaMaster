@@ -3,9 +3,12 @@ import healpy as hp
 import matplotlib.pyplot as plt
 import pymaster as nmt
 
-# This script showcases the use of the Toeplitz approoximation of
-# Louis et al. 2020 (arXiv:2010.14344) to speed up the calculation of
-# mode-coupling matrices.
+# This script showcases the use of the Toeplitz approximation of
+# Louis et al. 2020 (arXiv:2010.14344) for mode-coupling matrices.
+# Note that this no longer makes calculations faster: NaMaster now
+# calculates exact matrices just as fast, and covariances are faster
+# without the approximation. It is only useful to compare with other
+# results that use it.
 
 # As in other examples, we start by creating a field and a
 # binning scheme

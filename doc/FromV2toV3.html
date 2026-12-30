@@ -7625,7 +7625,7 @@ a.anchor-link {
 
 <span class="c1"># Use:</span>
 <span class="n">f</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">NmtFieldCatalogMomentum</span><span class="p">(</span><span class="n">positions</span><span class="p">,</span> <span class="n">weights</span><span class="p">,</span> <span class="n">field</span><span class="p">,</span>
-                                <span class="n">positions_random</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">weights_random</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+                                <span class="n">positions_rand</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">weights_rand</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
                                 <span class="n">lmax</span><span class="o">=</span><span class="n">lmax</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">mask</span><span class="p">,</span> <span class="n">spin</span><span class="o">=</span><span class="n">spin</span><span class="p">)</span>
 </pre></div>
 </div>
@@ -7642,7 +7642,7 @@ a.anchor-link {
 <h3 id="3-Changes-to-Gaussian-covariances">3 Changes to Gaussian covariances<a class="anchor-link" href="#3-Changes-to-Gaussian-covariances">¶</a></h3><p>The two important changes are:</p>
 <ul>
 <li><code>gaussian_covariance</code> is a method of <code>NmtCovarianceWorkspace</code>, instead of a standalone function</li>
-<li>The spin combinations of a given covariance are determined when creating the associated <code>NmtCovarianceWorkspace</code>, unless you pass <code>all_spins=True</code>.</li>
+<li>The spin combinations of a given covariance are determined when creating the associated <code>NmtCovarianceWorkspace</code>. Use a different one for each combination of spins.</li>
 </ul>
 </div>
 </div>
@@ -7667,16 +7667,13 @@ a.anchor-link {
 <span class="n">cov</span> <span class="o">=</span> <span class="n">cw</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cl_theory</span><span class="p">,</span> <span class="n">cl_theory</span><span class="p">,</span> <span class="n">cl_theory</span><span class="p">,</span> <span class="n">cl_theory</span><span class="p">,</span>
                              <span class="n">w</span><span class="p">,</span> <span class="n">wb</span><span class="o">=</span><span class="n">w</span><span class="p">)</span>
 
-<span class="c1"># If you also want e.g. spin-0 fields for the same NmtCovarianceWorkspace, you can do:</span>
+<span class="c1"># If you also want e.g. spin-0 fields, create another NmtCovarianceWorkspace:</span>
 <span class="n">f</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">NmtField</span><span class="p">(</span><span class="n">mask</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="n">spin</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
 <span class="n">w_spin0</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">NmtWorkspace</span><span class="o">.</span><span class="n">from_fields</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">b</span><span class="p">)</span>
-<span class="n">cw</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">NmtCovarianceWorkspace</span><span class="o">.</span><span class="n">from_fields</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">all_spins</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-<span class="n">cov_spin2</span> <span class="o">=</span> <span class="n">cw</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cl_theory</span><span class="p">,</span> <span class="n">cl_theory</span><span class="p">,</span>
-                                   <span class="n">cl_theory</span><span class="p">,</span> <span class="n">cl_theory</span><span class="p">,</span>
-                                   <span class="n">w</span><span class="p">,</span> <span class="n">wb</span><span class="o">=</span><span class="n">w</span><span class="p">)</span>
-<span class="n">cov_spin0</span> <span class="o">=</span> <span class="n">cw</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cl_theory_spin0</span><span class="p">,</span> <span class="n">cl_theory_spin0</span><span class="p">,</span>
-                                   <span class="n">cl_theory_spin0</span><span class="p">,</span> <span class="n">cl_theory_spin0</span><span class="p">,</span>
-                                   <span class="n">w_spin0</span><span class="p">,</span> <span class="n">wb</span><span class="o">=</span><span class="n">w_spin0</span><span class="p">,</span> <span class="n">spins</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">])</span>
+<span class="n">cw_spin0</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">NmtCovarianceWorkspace</span><span class="o">.</span><span class="n">from_fields</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">)</span>
+<span class="n">cov_spin0</span> <span class="o">=</span> <span class="n">cw_spin0</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cl_theory_spin0</span><span class="p">,</span> <span class="n">cl_theory_spin0</span><span class="p">,</span>
+                                         <span class="n">cl_theory_spin0</span><span class="p">,</span> <span class="n">cl_theory_spin0</span><span class="p">,</span>
+                                         <span class="n">w_spin0</span><span class="p">,</span> <span class="n">wb</span><span class="o">=</span><span class="n">w_spin0</span><span class="p">)</span>
 </pre></div>
 </div>
 </div>
@@ -7745,7 +7742,7 @@ a.anchor-link {
 <span class="n">fsky</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">mask</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span>
 <span class="n">cl_guess_from_data</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">compute_coupled_cell</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">)</span> <span class="o">/</span> <span class="n">fsky</span>
 <span class="n">cl_guess_from_theory</span> <span class="o">=</span> <span class="n">w</span><span class="o">.</span><span class="n">couple_cell</span><span class="p">(</span><span class="n">cl_theory</span><span class="p">)</span> <span class="o">/</span> <span class="n">fsky</span>
-<span class="n">cov_from_data</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cw</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span>
+<span class="n">cov_from_data</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cw</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span>
                                         <span class="n">cl_guess_from_data</span><span class="p">,</span>
                                         <span class="n">cl_guess_from_data</span><span class="p">,</span>
                                         <span class="n">cl_guess_from_data</span><span class="p">,</span>
@@ -7766,17 +7763,11 @@ a.anchor-link {
 <span class="n">cw</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">NmtCovarianceWorkspace</span><span class="o">.</span><span class="n">from_fields</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">)</span>
 <span class="n">cl_guess_from_data</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">get_iNKA_cell</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">)</span>
 <span class="n">cl_guess_from_theory</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">get_iNKA_cell</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">cl_theory</span><span class="p">)</span>
-<span class="n">cov_from_data</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cw</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span>
-                                        <span class="n">cl_guess_from_data</span><span class="p">,</span>
-                                        <span class="n">cl_guess_from_data</span><span class="p">,</span>
-                                        <span class="n">cl_guess_from_data</span><span class="p">,</span>
-                                        <span class="n">cl_guess_from_data</span><span class="p">,</span>
-                                        <span class="n">w</span><span class="p">,</span> <span class="n">wb</span><span class="o">=</span><span class="n">w</span><span class="p">)</span>
-<span class="n">cov_from_theory</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cw</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span>
-                                         <span class="n">cl_guess_from_theory</span><span class="p">,</span>
-                                         <span class="n">cl_guess_from_theory</span><span class="p">,</span>
-                                         <span class="n">cl_guess_from_theory</span><span class="p">,</span>
-                                         <span class="n">cl_guess_from_theory</span><span class="p">,</span>
+<span class="n">cov_from_data</span> <span class="o">=</span> <span class="n">cw</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cl_guess_from_data</span><span class="p">,</span> <span class="n">cl_guess_from_data</span><span class="p">,</span>
+                                       <span class="n">cl_guess_from_data</span><span class="p">,</span> <span class="n">cl_guess_from_data</span><span class="p">,</span>
+                                       <span class="n">w</span><span class="p">,</span> <span class="n">wb</span><span class="o">=</span><span class="n">w</span><span class="p">)</span>
+<span class="n">cov_from_theory</span> <span class="o">=</span> <span class="n">cw</span><span class="o">.</span><span class="n">gaussian_covariance</span><span class="p">(</span><span class="n">cl_guess_from_theory</span><span class="p">,</span> <span class="n">cl_guess_from_theory</span><span class="p">,</span>
+                                         <span class="n">cl_guess_from_theory</span><span class="p">,</span> <span class="n">cl_guess_from_theory</span><span class="p">,</span>
                                          <span class="n">w</span><span class="p">,</span> <span class="n">wb</span><span class="o">=</span><span class="n">w</span><span class="p">)</span>
 <span class="c1"># Note that this is even more important for covariances involving</span>
 <span class="c1"># catalog-based fields, where this function will take care of</span>

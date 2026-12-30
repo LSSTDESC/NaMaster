@@ -8,6 +8,7 @@
 - :class:`pymaster.bins.NmtBin`
 - :class:`pymaster.workspaces.NmtWorkspace`
 - :class:`pymaster.covariance.NmtCovarianceWorkspace`
+- :class:`pymaster.covariance.NmtMaskProducts`
 
 and a number of functions
 
@@ -105,6 +106,7 @@ from pymaster.workspaces import (  # noqa
     uncorr_noise_deprojection_bias,
 )
 from pymaster.covariance import (  # noqa
+    NmtMaskProducts,
     NmtCovarianceWorkspace,
     NmtCovarianceWorkspaceFlat,
     get_iNKA_cell,

@@ -20,8 +20,13 @@
 %apply (int* ARGOUT_ARRAY1, int DIM1) {(int* iout, int niout)};
 %apply (double* ARGOUT_ARRAY1, int DIM1) {(double* dout, int ndout)};
 %apply (double* ARGOUT_ARRAY1, long DIM1) {(double* ldout, long nldout)};
+%apply (double* INPLACE_ARRAY1, long DIM1) {(double* linout, long nlinout)};
+%typemap(check) (double* linout, long nlinout) {
+  if(!PyArray_ISWRITEABLE(array$argnum))
+    SWIG_exception_fail(SWIG_ValueError,"Covariance output must be writable");
+}
+%apply (long DIM1,double *IN_ARRAY1) {(long nmcm_in,double *mcm_in)};
 %apply (int DIM1,double *IN_ARRAY1) {(int npix_1,double *mask),
-     (int nmcm_in,double *mcm_in),
      (int nell3,double *weights),
      (int nell4,double *f_ell),
      (int nlb1,double *beam1),
@@ -84,87 +89,17 @@ void get_xis(int lmax, int lmax_mask,
 	     int do_teb, int l_toeplitz, int l_exact,
 	     int dl_band, double *ldout, long nldout)
 {
-  int imask,ipure,ll,nmask=ncl1;
-  double **pcl_masks=my_malloc(nmask*sizeof(double *));
-
+  int imask;
   asserting(nell1==lmax_mask+1);
+  double **pcl_masks=my_malloc(ncl1*sizeof(double *));
+  for(imask=0;imask<ncl1;imask++)
+    pcl_masks[imask]=&(cls1[(long)imask*nell1]);
 
-  for(imask=0;imask<nmask;imask++)
-    pcl_masks[imask]=&(cls1[imask*nell1]);
-
-  nmt_master_calculator *c;
-  c=nmt_compute_master_coefficients(lmax, lmax_mask, nmask, pcl_masks,
-				    s1, s2, pure_any, do_teb,
-				    l_toeplitz, l_exact, dl_band);
-  long nout=0,nls=lmax+1;
-  if(c->has_00)
-    nout+=nmask*nls*nls;
-  if(c->has_0s)
-    nout+=nmask*c->npure_0s*nls*nls;
-  if(c->has_ss)
-    nout+=2*nmask*c->npure_ss*nls*nls;
-  asserting(nout==nldout);
-
-  long ind_sofar=0;
-  if(c->has_00) {
-    for(imask=0;imask<nmask;imask++) {
-      long indmask=nls*nls*imask;
-      for(ll=0;ll<=lmax;ll++) {
-	memcpy(&(ldout[ind_sofar+indmask+nls*ll]),
-	       c->xi_00[imask][ll],
-	       nls*sizeof(double));
-      }
-    }
-    ind_sofar+=nmask*nls*nls;
-  }
-
-  if(c->has_0s) {
-    for(ipure=0;ipure<c->npure_0s;ipure++) {
-      long indpure=nls*nls*nmask*ipure;
-      for(imask=0;imask<nmask;imask++) {
-	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_0s[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
-      }
-    }
-    ind_sofar+=nmask*c->npure_0s*nls*nls;
-  }
-
-  if(c->has_ss) {
-    for(ipure=0;ipure<c->npure_ss;ipure++) {
-      long indpure=nls*nls*nmask*ipure;
-      for(imask=0;imask<nmask;imask++) {
-	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_pp[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
-      }
-    }
-    ind_sofar+=nmask*c->npure_ss*nls*nls;
-    for(ipure=0;ipure<c->npure_ss;ipure++) {
-      long indpure=nls*nls*nmask*ipure;
-      for(imask=0;imask<nmask;imask++) {
-	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_mm[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
-      }
-    }
-    ind_sofar+=nmask*c->npure_ss*nls*nls;
-  }
-
-  asserting(ind_sofar==nldout);
-
-  nmt_master_calculator_free(c);
+  nmt_compute_master_coefficients_into(lmax,lmax_mask,ncl1,pcl_masks,s1,s2,pure_any,
+                                       do_teb,l_toeplitz,l_exact,dl_band,ldout,nldout);
   free(pcl_masks);
 }
+
 void get_nell_list(nmt_binning_scheme *bins,int *iout,int niout)
 {
   asserting(bins->n_bands==niout);
@@ -294,26 +229,28 @@ void unbin_cl_flat(nmt_binning_scheme_flat *bins,
 }
 
 void bin_mcmat_oneside(nmt_binning_scheme *bins,int ncl,
-		       int nmcm_in,double *mcm_in,
+		       long nmcm_in,double *mcm_in,
 		       int nlb1,double *beam1,
 		       int nlb2,double *beam2,
-		       double *dout,int ndout)
+		       double *ldout,long nldout)
 {
-  asserting(nmcm_in==ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
-  asserting(ndout==ncl*ncl*(bins->ell_max+1)*bins->n_bands);
-  nmt_bin_mcm_oneside(bins,ncl,mcm_in,dout,beam1,beam2);
+  asserting(nlb1>bins->ell_max && nlb2>bins->ell_max);
+  asserting(nmcm_in==(long)ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
+  asserting(nldout==(long)ncl*ncl*(bins->ell_max+1)*bins->n_bands);
+  nmt_bin_mcm_oneside(bins,ncl,mcm_in,ldout,beam1,beam2);
 }  
 
 void bin_mcmat(nmt_binning_scheme *bins,int ncl,
-	       int nmcm_in,double *mcm_in,
+	       long nmcm_in,double *mcm_in,
 	       int norm_type,double w2,
 	       int nlb1,double *beam1,
 	       int nlb2,double *beam2,
-	       double *dout,int ndout)
+	       double *ldout,long nldout)
 {
-  asserting(nmcm_in==ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
-  asserting(ndout==ncl*ncl*bins->n_bands*bins->n_bands);
-  nmt_bin_mcm(bins,ncl,mcm_in,dout,norm_type,w2,beam1,beam2);
+  asserting(nlb1>bins->ell_max && nlb2>bins->ell_max);
+  asserting(nmcm_in==(long)ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
+  asserting(nldout==(long)ncl*ncl*bins->n_bands*bins->n_bands);
+  nmt_bin_mcm(bins,ncl,mcm_in,ldout,norm_type,w2,beam1,beam2);
 }
 
 nmt_field_flat *field_alloc_empty_flat(int nx,int ny,double lx,double ly,int spin,
@@ -514,17 +451,108 @@ void synfast_new_flat(int nx,int ny,double lx,double ly,
 }
 
 void comp_general_coupling_matrix(int s1, int s2, int n1, int n2,
-				  int parity, int lmax,
-				  int nell4,double *f_ell,
-				  double *dout,int ndout)
+                                  int parity, int lmax,
+                                  int nell4,double *f_ell,
+                                  double *ldout,long nldout)
 {
-  asserting(nell4==lmax+1);
-  if(parity==2)
-    asserting(ndout==2*nell4*nell4);
-  else
-    asserting(ndout==nell4*nell4);
-  memset(dout,0,ndout*sizeof(double));
-  nmt_compute_general_coupling_matrix(lmax,f_ell,s1,s2,n1,n2,parity,dout);
+  long nl=lmax+1L;
+  asserting(nl>0 && nell4>0);
+  asserting(nldout==(parity==2 ? 2 : 1)*nl*nl);
+  nmt_compute_general_coupling_matrix_mask(lmax,nell4-1,f_ell,s1,s2,n1,n2,parity,ldout);
+}
+
+// Cross-power spectrum of two sets of a_lms (stored as pairs of doubles) with mmax=lmax
+void alm2cl(int nlb1, double *beam1, int nlb2, double *beam2,
+	    double *dout, int ndout)
+{
+  int lmax=ndout-1;
+  asserting(((long)nlb1)==(lmax+1L)*(lmax+2L));
+  asserting(nlb1==nlb2);
+  // Consecutive m blocks keep the accesses contiguous. Reduce in a
+  // fixed order so results are independent of thread count and scheduling.
+  int ib,l,nblock=(lmax+64)/64;
+  double *partial=my_calloc((long)ndout*nblock,sizeof(double));
+#pragma omp parallel for schedule(dynamic)
+  for(ib=0;ib<nblock;ib++) {
+    int m,ll;
+    double *cl=partial+(long)ib*ndout;
+    for(m=64*ib;m<NMT_MIN(64*(ib+1),ndout);m++) {
+      long i0=m*(2L*lmax+1-m)/2;
+      double fac=m==0 ? 1 : 2;
+      for(ll=m;ll<=lmax;ll++)
+        cl[ll]+=fac*(beam1[2*(i0+ll)]*beam2[2*(i0+ll)]+
+                     beam1[2*(i0+ll)+1]*beam2[2*(i0+ll)+1]);
+    }
+  }
+  for(l=0;l<=lmax;l++) {
+    double sum=0;
+    for(ib=0;ib<=l/64;ib++)
+      sum+=partial[(long)ib*ndout+l];
+    dout[l]=sum/(2*l+1.);
+  }
+  free(partial);
+}
+
+// Adds xi[l1,l2]*sum_r(row[a,b,r,l1]*col[r,l2]) to linout[l1,a,l2,b]
+void add_unbinned_covar(int na, int nb,
+			int ncl11, int nell11, double *c11, // xi
+			int ncl12, int nell12, double *c12, // row
+			int ncl21, int nell21, double *c21, // col
+			double *linout, long nlinout)
+{
+  int l1;
+  long nl=nell11,nr=ncl21;
+  asserting(na>0 && nb>0 && nr>0 && nl>0);
+  asserting(ncl11==nl);
+  asserting(nell12==nl);
+  asserting(nell21==nl);
+  asserting(ncl12==(long)na*nb*nr);
+  asserting(nlinout==nl*nl*na*nb);
+
+#pragma omp parallel for
+  for(l1=0;l1<nl;l1++) {
+    int a,b;
+    long l2,r;
+    double *v=my_malloc(nl*sizeof(double));
+    double *xi=&(c11[l1*nl]);
+    for(a=0;a<na;a++) {
+      for(b=0;b<nb;b++) {
+	int any=0;
+	double *out=&(linout[(l1*na+a)*nl*nb+b]);
+	for(r=0;r<nr;r++) {
+	  double f=c12[((a*nb+b)*nr+r)*nl+l1];
+	  double *col=&(c21[r*nl]);
+	  if(f==0)
+	    continue;
+	  if(!any) {
+	    memset(v,0,nl*sizeof(double));
+	    any=1;
+	  }
+	  for(l2=0;l2<nl;l2++)
+	    v[l2]+=f*col[l2];
+	}
+	if(any) {
+	  for(l2=0;l2<nl;l2++)
+	    out[l2*nb]+=xi[l2]*v[l2];
+	}
+      }
+    }
+    free(v);
+  } //end omp parallel for
+}
+
+void binned_wigner_d(int s1, int s2,
+		     int nell4, double *f_ell, // theta
+		     int ncl1, int nell1, double *cls1,
+		     int nband, int nell2, int *ells, // band indices
+		     double *ldout, long nldout)
+{
+  int l;
+  asserting(nell2==nell1);
+  asserting(nldout==((long)ncl1)*nband*2*nell4);
+  for(l=0;l<nell2;l++)
+    asserting(ells[l]<nband);
+  nmt_binned_wigner_d(nell1-1,s1,s2,nell4,f_ell,ncl1,cls1,nband,ells,ldout);
 }
 
 nmt_workspace_flat *comp_coupling_matrix_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,
@@ -586,8 +614,8 @@ nmt_workspace_flat *workspace_flat_from_data(int ncls, double lmax,
   w->fs->n_ell=nell4;
   w->fs->ell_min=my_malloc(sizeof(double)*w->fs->n_ell);
   memcpy(w->fs->ell_min,f_ell,w->fs->n_ell*sizeof(double));
-  w->n_cells=my_malloc(sizeof(int)*nell4);
-  memcpy(w->n_cells,ells,nell4*sizeof(int));
+  w->n_cells=my_malloc(sizeof(int)*nell2);
+  memcpy(w->n_cells,ells,nell2*sizeof(int));
   w->bin=nmt_bins_flat_create(nlb1,beam1,beam2);
   w->coupling_matrix_unbinned=my_malloc(ncl11*sizeof(double *));
   for(ii=0;ii<ncl11;ii++) {
@@ -833,22 +861,23 @@ void comp_gaussian_covariance_flat(nmt_covar_workspace_flat *cw,
   asserting(nell11==nell12);
   asserting(nell11==nell21);
   asserting(nell11==nell22);
+  asserting(ncl11==(spin_a1 ? 2 : 1)*(spin_b1 ? 2 : 1));
+  asserting(ncl12==(spin_a1 ? 2 : 1)*(spin_b2 ? 2 : 1));
+  asserting(ncl21==(spin_a2 ? 2 : 1)*(spin_b1 ? 2 : 1));
+  asserting(ncl22==(spin_a2 ? 2 : 1)*(spin_b2 ? 2 : 1));
+  asserting(ndout==(long)wa->ncls*wb->ncls*cw->bin->n_bands*cw->bin->n_bands);
+  double *c11p[4],*c12p[4],*c21p[4],*c22p[4];
   int i;
-  double **c11p=malloc(ncl11*sizeof(double *));
   for(i=0;i<ncl11;i++)
     c11p[i]=&(c11[i*nell11]);
-  double **c12p=malloc(ncl12*sizeof(double *));
   for(i=0;i<ncl12;i++)
     c12p[i]=&(c12[i*nell12]);
-  double **c21p=malloc(ncl21*sizeof(double *));
   for(i=0;i<ncl21;i++)
     c21p[i]=&(c21[i*nell21]);
-  double **c22p=malloc(ncl22*sizeof(double *));
   for(i=0;i<ncl22;i++)
     c22p[i]=&(c22[i*nell22]);
   nmt_compute_gaussian_covariance_flat(cw,spin_a1,spin_a2,spin_b1,spin_b2,wa,wb,
 				       nell3,weights,c11p,c12p,c21p,c22p,dout);
-  free(c11p); free(c12p); free(c21p); free(c22p);
 }
 
 void comp_pspec_coupled_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,

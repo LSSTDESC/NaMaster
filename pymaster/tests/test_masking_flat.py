@@ -59,3 +59,45 @@ def test_mask_flat_c2():
     f = 0.5*(1-np.cos(x*np.pi))
     assert (np.fabs(msk_apo[ind_transition, :] -
                     f[:, None]) < 1E-10).all()
+
+
+@pytest.mark.parametrize('aposize', [0.15, 0.5, 2.])
+@pytest.mark.parametrize("aspect", [1., 2.])
+def test_mask_flat_brute_force(aposize, aspect):
+    # Compare with the distance to all masked pixels
+    nx, ny, pix = 40, 30, 0.1
+    rng = np.random.default_rng(1234)
+    msk = rng.uniform(0.5, 1, (ny, nx))*(rng.uniform(size=(ny, nx)) > 0.01)
+    iy, ix = np.mgrid[:ny, :nx]
+    jy, jx = np.where(msk == 0)
+    r = pix*np.min(np.hypot(aspect*(iy[:, :, None]-jy), ix[:, :, None]-jx),
+                   axis=-1)
+    x = np.clip(r/aposize, 0, 1)
+    for apotype, f in [('C1', x-np.sin(2*np.pi*x)/(2*np.pi)),
+                       ('C2', 0.5*(1-np.cos(np.pi*x)))]:
+        msk_apo = nmt.mask_apodization_flat(msk, np.radians(nx*pix),
+                                            np.radians(ny*pix*aspect), aposize,
+                                            apotype=apotype)
+        assert np.amax(np.fabs(msk_apo-msk*f)) < 1E-10
+
+
+@pytest.mark.parametrize('nx,ny', [(20, 20), (6, 40)])
+@pytest.mark.parametrize('apotype', ['C1', 'C2', 'Smooth'])
+def test_mask_flat_large_scale(nx, ny, apotype):
+    # Apodization scales larger than the patch
+    lx, ly = np.radians(nx*0.1), np.radians(ny*0.1)
+    aposize = nx*0.1*2
+    # Nothing masked
+    msk = np.ones((ny, nx))
+    msk_apo = nmt.mask_apodization_flat(msk, lx, ly, aposize, apotype=apotype)
+    assert np.amax(np.fabs(msk_apo-1)) < 1E-10
+    # One masked pixel
+    if apotype != 'Smooth':
+        msk[0, 0] = 0
+        iy, ix = np.mgrid[:ny, :nx]
+        x = np.clip(0.1*np.sqrt(ix**2+iy**2)/aposize, 0, 1)
+        f = (x-np.sin(2*np.pi*x)/(2*np.pi) if apotype == 'C1'
+             else 0.5*(1-np.cos(np.pi*x)))
+        msk_apo = nmt.mask_apodization_flat(msk, lx, ly, aposize,
+                                            apotype=apotype)
+        assert np.amax(np.fabs(msk_apo-f)) < 1E-10

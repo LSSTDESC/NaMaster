@@ -3038,87 +3038,17 @@ void get_xis(int lmax, int lmax_mask,
 	     int do_teb, int l_toeplitz, int l_exact,
 	     int dl_band, double *ldout, long nldout)
 {
-  int imask,ipure,ll,nmask=ncl1;
-  double **pcl_masks=my_malloc(nmask*sizeof(double *));
-
+  int imask;
   asserting(nell1==lmax_mask+1);
+  double **pcl_masks=my_malloc(ncl1*sizeof(double *));
+  for(imask=0;imask<ncl1;imask++)
+    pcl_masks[imask]=&(cls1[(long)imask*nell1]);
 
-  for(imask=0;imask<nmask;imask++)
-    pcl_masks[imask]=&(cls1[imask*nell1]);
-
-  nmt_master_calculator *c;
-  c=nmt_compute_master_coefficients(lmax, lmax_mask, nmask, pcl_masks,
-				    s1, s2, pure_any, do_teb,
-				    l_toeplitz, l_exact, dl_band);
-  long nout=0,nls=lmax+1;
-  if(c->has_00)
-    nout+=nmask*nls*nls;
-  if(c->has_0s)
-    nout+=nmask*c->npure_0s*nls*nls;
-  if(c->has_ss)
-    nout+=2*nmask*c->npure_ss*nls*nls;
-  asserting(nout==nldout);
-
-  long ind_sofar=0;
-  if(c->has_00) {
-    for(imask=0;imask<nmask;imask++) {
-      long indmask=nls*nls*imask;
-      for(ll=0;ll<=lmax;ll++) {
-	memcpy(&(ldout[ind_sofar+indmask+nls*ll]),
-	       c->xi_00[imask][ll],
-	       nls*sizeof(double));
-      }
-    }
-    ind_sofar+=nmask*nls*nls;
-  }
-
-  if(c->has_0s) {
-    for(ipure=0;ipure<c->npure_0s;ipure++) {
-      long indpure=nls*nls*nmask*ipure;
-      for(imask=0;imask<nmask;imask++) {
-	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_0s[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
-      }
-    }
-    ind_sofar+=nmask*c->npure_0s*nls*nls;
-  }
-
-  if(c->has_ss) {
-    for(ipure=0;ipure<c->npure_ss;ipure++) {
-      long indpure=nls*nls*nmask*ipure;
-      for(imask=0;imask<nmask;imask++) {
-	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_pp[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
-      }
-    }
-    ind_sofar+=nmask*c->npure_ss*nls*nls;
-    for(ipure=0;ipure<c->npure_ss;ipure++) {
-      long indpure=nls*nls*nmask*ipure;
-      for(imask=0;imask<nmask;imask++) {
-	long indmask=nls*nls*imask;
-	for(ll=0;ll<=lmax;ll++) {
-	  memcpy(&(ldout[ind_sofar+indpure+indmask+nls*ll]),
-		 c->xi_mm[imask][ipure][ll],
-		 nls*sizeof(double));
-	}
-      }
-    }
-    ind_sofar+=nmask*c->npure_ss*nls*nls;
-  }
-
-  asserting(ind_sofar==nldout);
-
-  nmt_master_calculator_free(c);
+  nmt_compute_master_coefficients_into(lmax,lmax_mask,ncl1,pcl_masks,s1,s2,pure_any,
+                                       do_teb,l_toeplitz,l_exact,dl_band,ldout,nldout);
   free(pcl_masks);
 }
+
 void get_nell_list(nmt_binning_scheme *bins,int *iout,int niout)
 {
   asserting(bins->n_bands==niout);
@@ -3248,26 +3178,28 @@ void unbin_cl_flat(nmt_binning_scheme_flat *bins,
 }
 
 void bin_mcmat_oneside(nmt_binning_scheme *bins,int ncl,
-		       int nmcm_in,double *mcm_in,
+		       long nmcm_in,double *mcm_in,
 		       int nlb1,double *beam1,
 		       int nlb2,double *beam2,
-		       double *dout,int ndout)
+		       double *ldout,long nldout)
 {
-  asserting(nmcm_in==ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
-  asserting(ndout==ncl*ncl*(bins->ell_max+1)*bins->n_bands);
-  nmt_bin_mcm_oneside(bins,ncl,mcm_in,dout,beam1,beam2);
+  asserting(nlb1>bins->ell_max && nlb2>bins->ell_max);
+  asserting(nmcm_in==(long)ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
+  asserting(nldout==(long)ncl*ncl*(bins->ell_max+1)*bins->n_bands);
+  nmt_bin_mcm_oneside(bins,ncl,mcm_in,ldout,beam1,beam2);
 }  
 
 void bin_mcmat(nmt_binning_scheme *bins,int ncl,
-	       int nmcm_in,double *mcm_in,
+	       long nmcm_in,double *mcm_in,
 	       int norm_type,double w2,
 	       int nlb1,double *beam1,
 	       int nlb2,double *beam2,
-	       double *dout,int ndout)
+	       double *ldout,long nldout)
 {
-  asserting(nmcm_in==ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
-  asserting(ndout==ncl*ncl*bins->n_bands*bins->n_bands);
-  nmt_bin_mcm(bins,ncl,mcm_in,dout,norm_type,w2,beam1,beam2);
+  asserting(nlb1>bins->ell_max && nlb2>bins->ell_max);
+  asserting(nmcm_in==(long)ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
+  asserting(nldout==(long)ncl*ncl*bins->n_bands*bins->n_bands);
+  nmt_bin_mcm(bins,ncl,mcm_in,ldout,norm_type,w2,beam1,beam2);
 }
 
 nmt_field_flat *field_alloc_empty_flat(int nx,int ny,double lx,double ly,int spin,
@@ -3468,17 +3400,108 @@ void synfast_new_flat(int nx,int ny,double lx,double ly,
 }
 
 void comp_general_coupling_matrix(int s1, int s2, int n1, int n2,
-				  int parity, int lmax,
-				  int nell4,double *f_ell,
-				  double *dout,int ndout)
+                                  int parity, int lmax,
+                                  int nell4,double *f_ell,
+                                  double *ldout,long nldout)
 {
-  asserting(nell4==lmax+1);
-  if(parity==2)
-    asserting(ndout==2*nell4*nell4);
-  else
-    asserting(ndout==nell4*nell4);
-  memset(dout,0,ndout*sizeof(double));
-  nmt_compute_general_coupling_matrix(lmax,f_ell,s1,s2,n1,n2,parity,dout);
+  long nl=lmax+1L;
+  asserting(nl>0 && nell4>0);
+  asserting(nldout==(parity==2 ? 2 : 1)*nl*nl);
+  nmt_compute_general_coupling_matrix_mask(lmax,nell4-1,f_ell,s1,s2,n1,n2,parity,ldout);
+}
+
+// Cross-power spectrum of two sets of a_lms (stored as pairs of doubles) with mmax=lmax
+void alm2cl(int nlb1, double *beam1, int nlb2, double *beam2,
+	    double *dout, int ndout)
+{
+  int lmax=ndout-1;
+  asserting(((long)nlb1)==(lmax+1L)*(lmax+2L));
+  asserting(nlb1==nlb2);
+  // Consecutive m blocks keep the accesses contiguous. Reduce in a
+  // fixed order so results are independent of thread count and scheduling.
+  int ib,l,nblock=(lmax+64)/64;
+  double *partial=my_calloc((long)ndout*nblock,sizeof(double));
+#pragma omp parallel for schedule(dynamic)
+  for(ib=0;ib<nblock;ib++) {
+    int m,ll;
+    double *cl=partial+(long)ib*ndout;
+    for(m=64*ib;m<NMT_MIN(64*(ib+1),ndout);m++) {
+      long i0=m*(2L*lmax+1-m)/2;
+      double fac=m==0 ? 1 : 2;
+      for(ll=m;ll<=lmax;ll++)
+        cl[ll]+=fac*(beam1[2*(i0+ll)]*beam2[2*(i0+ll)]+
+                     beam1[2*(i0+ll)+1]*beam2[2*(i0+ll)+1]);
+    }
+  }
+  for(l=0;l<=lmax;l++) {
+    double sum=0;
+    for(ib=0;ib<=l/64;ib++)
+      sum+=partial[(long)ib*ndout+l];
+    dout[l]=sum/(2*l+1.);
+  }
+  free(partial);
+}
+
+// Adds xi[l1,l2]*sum_r(row[a,b,r,l1]*col[r,l2]) to linout[l1,a,l2,b]
+void add_unbinned_covar(int na, int nb,
+			int ncl11, int nell11, double *c11, // xi
+			int ncl12, int nell12, double *c12, // row
+			int ncl21, int nell21, double *c21, // col
+			double *linout, long nlinout)
+{
+  int l1;
+  long nl=nell11,nr=ncl21;
+  asserting(na>0 && nb>0 && nr>0 && nl>0);
+  asserting(ncl11==nl);
+  asserting(nell12==nl);
+  asserting(nell21==nl);
+  asserting(ncl12==(long)na*nb*nr);
+  asserting(nlinout==nl*nl*na*nb);
+
+#pragma omp parallel for
+  for(l1=0;l1<nl;l1++) {
+    int a,b;
+    long l2,r;
+    double *v=my_malloc(nl*sizeof(double));
+    double *xi=&(c11[l1*nl]);
+    for(a=0;a<na;a++) {
+      for(b=0;b<nb;b++) {
+	int any=0;
+	double *out=&(linout[(l1*na+a)*nl*nb+b]);
+	for(r=0;r<nr;r++) {
+	  double f=c12[((a*nb+b)*nr+r)*nl+l1];
+	  double *col=&(c21[r*nl]);
+	  if(f==0)
+	    continue;
+	  if(!any) {
+	    memset(v,0,nl*sizeof(double));
+	    any=1;
+	  }
+	  for(l2=0;l2<nl;l2++)
+	    v[l2]+=f*col[l2];
+	}
+	if(any) {
+	  for(l2=0;l2<nl;l2++)
+	    out[l2*nb]+=xi[l2]*v[l2];
+	}
+      }
+    }
+    free(v);
+  } //end omp parallel for
+}
+
+void binned_wigner_d(int s1, int s2,
+		     int nell4, double *f_ell, // theta
+		     int ncl1, int nell1, double *cls1,
+		     int nband, int nell2, int *ells, // band indices
+		     double *ldout, long nldout)
+{
+  int l;
+  asserting(nell2==nell1);
+  asserting(nldout==((long)ncl1)*nband*2*nell4);
+  for(l=0;l<nell2;l++)
+    asserting(ells[l]<nband);
+  nmt_binned_wigner_d(nell1-1,s1,s2,nell4,f_ell,ncl1,cls1,nband,ells,ldout);
 }
 
 nmt_workspace_flat *comp_coupling_matrix_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,
@@ -3540,8 +3563,8 @@ nmt_workspace_flat *workspace_flat_from_data(int ncls, double lmax,
   w->fs->n_ell=nell4;
   w->fs->ell_min=my_malloc(sizeof(double)*w->fs->n_ell);
   memcpy(w->fs->ell_min,f_ell,w->fs->n_ell*sizeof(double));
-  w->n_cells=my_malloc(sizeof(int)*nell4);
-  memcpy(w->n_cells,ells,nell4*sizeof(int));
+  w->n_cells=my_malloc(sizeof(int)*nell2);
+  memcpy(w->n_cells,ells,nell2*sizeof(int));
   w->bin=nmt_bins_flat_create(nlb1,beam1,beam2);
   w->coupling_matrix_unbinned=my_malloc(ncl11*sizeof(double *));
   for(ii=0;ii<ncl11;ii++) {
@@ -3787,22 +3810,23 @@ void comp_gaussian_covariance_flat(nmt_covar_workspace_flat *cw,
   asserting(nell11==nell12);
   asserting(nell11==nell21);
   asserting(nell11==nell22);
+  asserting(ncl11==(spin_a1 ? 2 : 1)*(spin_b1 ? 2 : 1));
+  asserting(ncl12==(spin_a1 ? 2 : 1)*(spin_b2 ? 2 : 1));
+  asserting(ncl21==(spin_a2 ? 2 : 1)*(spin_b1 ? 2 : 1));
+  asserting(ncl22==(spin_a2 ? 2 : 1)*(spin_b2 ? 2 : 1));
+  asserting(ndout==(long)wa->ncls*wb->ncls*cw->bin->n_bands*cw->bin->n_bands);
+  double *c11p[4],*c12p[4],*c21p[4],*c22p[4];
   int i;
-  double **c11p=malloc(ncl11*sizeof(double *));
   for(i=0;i<ncl11;i++)
     c11p[i]=&(c11[i*nell11]);
-  double **c12p=malloc(ncl12*sizeof(double *));
   for(i=0;i<ncl12;i++)
     c12p[i]=&(c12[i*nell12]);
-  double **c21p=malloc(ncl21*sizeof(double *));
   for(i=0;i<ncl21;i++)
     c21p[i]=&(c21[i*nell21]);
-  double **c22p=malloc(ncl22*sizeof(double *));
   for(i=0;i<ncl22;i++)
     c22p[i]=&(c22[i*nell22]);
   nmt_compute_gaussian_covariance_flat(cw,spin_a1,spin_a2,spin_b1,spin_b2,wa,wb,
 				       nell3,weights,c11p,c12p,c21p,c22p,dout);
-  free(c11p); free(c12p); free(c21p); free(c22p);
 }
 
 void comp_pspec_coupled_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,
@@ -10256,58 +10280,6 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_master_calculator_lfac_set(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
-  PyObject *resultobj = 0;
-  nmt_master_calculator *arg1 = (nmt_master_calculator *) 0 ;
-  double *arg2 = (double *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  void *argp2 = 0 ;
-  int res2 = 0 ;
-  PyObject *swig_obj[2] ;
-  
-  if (!SWIG_Python_UnpackTuple(args, "master_calculator_lfac_set", 2, 2, swig_obj)) SWIG_fail;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1,SWIGTYPE_p_nmt_master_calculator, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "master_calculator_lfac_set" "', argument " "1"" of type '" "nmt_master_calculator *""'"); 
-  }
-  arg1 = (nmt_master_calculator *)(argp1);
-  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2,SWIGTYPE_p_double, SWIG_POINTER_DISOWN |  0 );
-  if (!SWIG_IsOK(res2)) {
-    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "master_calculator_lfac_set" "', argument " "2"" of type '" "double *""'"); 
-  }
-  arg2 = (double *)(argp2);
-  if (arg1) (arg1)->lfac = arg2;
-  resultobj = SWIG_Py_Void();
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_master_calculator_lfac_get(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
-  PyObject *resultobj = 0;
-  nmt_master_calculator *arg1 = (nmt_master_calculator *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  PyObject *swig_obj[1] ;
-  double *result = 0 ;
-  
-  if (!args) SWIG_fail;
-  swig_obj[0] = args;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1,SWIGTYPE_p_nmt_master_calculator, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "master_calculator_lfac_get" "', argument " "1"" of type '" "nmt_master_calculator *""'"); 
-  }
-  arg1 = (nmt_master_calculator *)(argp1);
-  result = (double *) ((arg1)->lfac);
-  resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_double, 0 |  0 );
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
 SWIGINTERN PyObject *_wrap_master_calculator_pure_any_set(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
   PyObject *resultobj = 0;
   nmt_master_calculator *arg1 = (nmt_master_calculator *) 0 ;
@@ -12565,14 +12537,14 @@ SWIGINTERN PyObject *_wrap_bin_mcmat_oneside(PyObject *SWIGUNUSEDPARM(self), PyO
   PyObject *resultobj = 0;
   nmt_binning_scheme *arg1 = (nmt_binning_scheme *) 0 ;
   int arg2 ;
-  int arg3 ;
+  long arg3 ;
   double *arg4 = (double *) 0 ;
   int arg5 ;
   double *arg6 = (double *) 0 ;
   int arg7 ;
   double *arg8 = (double *) 0 ;
   double *arg9 = (double *) 0 ;
-  int arg10 ;
+  long arg10 ;
   void *argp1 = 0 ;
   int res1 = 0 ;
   int val2 ;
@@ -12606,7 +12578,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat_oneside(PyObject *SWIGUNUSEDPARM(self), PyO
       &is_new_object3);
     if (!array3 || !require_dimensions(array3, 1) ||
       !require_size(array3, size, 1)) SWIG_fail;
-    arg3 = (int) array_size(array3,0);
+    arg3 = (long) array_size(array3,0);
     arg4 = (double*) array_data(array3);
   }
   {
@@ -12643,7 +12615,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat_oneside(PyObject *SWIGUNUSEDPARM(self), PyO
         typestring);
       SWIG_fail;
     }
-    arg10 = (int) PyInt_AsLong(swig_obj[5]);
+    arg10 = (long) PyInt_AsLong(swig_obj[5]);
     dims[0] = (npy_intp) arg10;
     array9 = PyArray_SimpleNew(1, dims, NPY_DOUBLE);
     if (!array9) SWIG_fail;
@@ -12707,7 +12679,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat(PyObject *SWIGUNUSEDPARM(self), PyObject *a
   PyObject *resultobj = 0;
   nmt_binning_scheme *arg1 = (nmt_binning_scheme *) 0 ;
   int arg2 ;
-  int arg3 ;
+  long arg3 ;
   double *arg4 = (double *) 0 ;
   int arg5 ;
   double arg6 ;
@@ -12716,7 +12688,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat(PyObject *SWIGUNUSEDPARM(self), PyObject *a
   int arg9 ;
   double *arg10 = (double *) 0 ;
   double *arg11 = (double *) 0 ;
-  int arg12 ;
+  long arg12 ;
   void *argp1 = 0 ;
   int res1 = 0 ;
   int val2 ;
@@ -12754,7 +12726,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat(PyObject *SWIGUNUSEDPARM(self), PyObject *a
       &is_new_object3);
     if (!array3 || !require_dimensions(array3, 1) ||
       !require_size(array3, size, 1)) SWIG_fail;
-    arg3 = (int) array_size(array3,0);
+    arg3 = (long) array_size(array3,0);
     arg4 = (double*) array_data(array3);
   }
   ecode5 = SWIG_AsVal_int(swig_obj[3], &val5);
@@ -12801,7 +12773,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat(PyObject *SWIGUNUSEDPARM(self), PyObject *a
         typestring);
       SWIG_fail;
     }
-    arg12 = (int) PyInt_AsLong(swig_obj[7]);
+    arg12 = (long) PyInt_AsLong(swig_obj[7]);
     dims[0] = (npy_intp) arg12;
     array11 = PyArray_SimpleNew(1, dims, NPY_DOUBLE);
     if (!array11) SWIG_fail;
@@ -13962,7 +13934,7 @@ SWIGINTERN PyObject *_wrap_comp_general_coupling_matrix(PyObject *SWIGUNUSEDPARM
   int arg7 ;
   double *arg8 = (double *) 0 ;
   double *arg9 = (double *) 0 ;
-  int arg10 ;
+  long arg10 ;
   int val1 ;
   int ecode1 = 0 ;
   int val2 ;
@@ -14033,7 +14005,7 @@ SWIGINTERN PyObject *_wrap_comp_general_coupling_matrix(PyObject *SWIGUNUSEDPARM
         typestring);
       SWIG_fail;
     }
-    arg10 = (int) PyInt_AsLong(swig_obj[7]);
+    arg10 = (long) PyInt_AsLong(swig_obj[7]);
     dims[0] = (npy_intp) arg10;
     array9 = PyArray_SimpleNew(1, dims, NPY_DOUBLE);
     if (!array9) SWIG_fail;
@@ -14063,6 +14035,398 @@ fail:
     if (is_new_object7 && array7)
     {
       Py_DECREF(array7); 
+    }
+  }
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap_alm2cl(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
+  PyObject *resultobj = 0;
+  int arg1 ;
+  double *arg2 = (double *) 0 ;
+  int arg3 ;
+  double *arg4 = (double *) 0 ;
+  double *arg5 = (double *) 0 ;
+  int arg6 ;
+  PyArrayObject *array1 = NULL ;
+  int is_new_object1 = 0 ;
+  PyArrayObject *array3 = NULL ;
+  int is_new_object3 = 0 ;
+  PyObject *array5 = NULL ;
+  PyObject *swig_obj[3] ;
+  
+  if (!SWIG_Python_UnpackTuple(args, "alm2cl", 3, 3, swig_obj)) SWIG_fail;
+  {
+    npy_intp size[1] = {
+      -1
+    };
+    array1 = obj_to_array_contiguous_allow_conversion(swig_obj[0],
+      NPY_DOUBLE,
+      &is_new_object1);
+    if (!array1 || !require_dimensions(array1, 1) ||
+      !require_size(array1, size, 1)) SWIG_fail;
+    arg1 = (int) array_size(array1,0);
+    arg2 = (double*) array_data(array1);
+  }
+  {
+    npy_intp size[1] = {
+      -1
+    };
+    array3 = obj_to_array_contiguous_allow_conversion(swig_obj[1],
+      NPY_DOUBLE,
+      &is_new_object3);
+    if (!array3 || !require_dimensions(array3, 1) ||
+      !require_size(array3, size, 1)) SWIG_fail;
+    arg3 = (int) array_size(array3,0);
+    arg4 = (double*) array_data(array3);
+  }
+  {
+    npy_intp dims[1];
+    if (!PyInt_Check(swig_obj[2]))
+    {
+      const char* typestring = pytype_string(swig_obj[2]);
+      PyErr_Format(PyExc_TypeError,
+        "Int dimension expected.  '%s' given.",
+        typestring);
+      SWIG_fail;
+    }
+    arg6 = (int) PyInt_AsLong(swig_obj[2]);
+    dims[0] = (npy_intp) arg6;
+    array5 = PyArray_SimpleNew(1, dims, NPY_DOUBLE);
+    if (!array5) SWIG_fail;
+    arg5 = (double*) array_data(array5);
+  }
+  {
+    try {
+      alm2cl(arg1,arg2,arg3,arg4,arg5,arg6);
+    }
+    finally {
+      SWIG_exception(SWIG_RuntimeError,nmt_error_message);
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  {
+    resultobj = SWIG_Python_AppendOutput(resultobj,(PyObject*)array5);
+  }
+  {
+    if (is_new_object1 && array1)
+    {
+      Py_DECREF(array1); 
+    }
+  }
+  {
+    if (is_new_object3 && array3)
+    {
+      Py_DECREF(array3); 
+    }
+  }
+  return resultobj;
+fail:
+  {
+    if (is_new_object1 && array1)
+    {
+      Py_DECREF(array1); 
+    }
+  }
+  {
+    if (is_new_object3 && array3)
+    {
+      Py_DECREF(array3); 
+    }
+  }
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap_add_unbinned_covar(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
+  PyObject *resultobj = 0;
+  int arg1 ;
+  int arg2 ;
+  int arg3 ;
+  int arg4 ;
+  double *arg5 = (double *) 0 ;
+  int arg6 ;
+  int arg7 ;
+  double *arg8 = (double *) 0 ;
+  int arg9 ;
+  int arg10 ;
+  double *arg11 = (double *) 0 ;
+  double *arg12 = (double *) 0 ;
+  long arg13 ;
+  int val1 ;
+  int ecode1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  PyArrayObject *array3 = NULL ;
+  int is_new_object3 = 0 ;
+  PyArrayObject *array6 = NULL ;
+  int is_new_object6 = 0 ;
+  PyArrayObject *array9 = NULL ;
+  int is_new_object9 = 0 ;
+  PyArrayObject *array12 = NULL ;
+  int i12 = 1 ;
+  PyObject *swig_obj[6] ;
+  
+  if (!SWIG_Python_UnpackTuple(args, "add_unbinned_covar", 6, 6, swig_obj)) SWIG_fail;
+  ecode1 = SWIG_AsVal_int(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "add_unbinned_covar" "', argument " "1"" of type '" "int""'");
+  } 
+  arg1 = (int)(val1);
+  ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "add_unbinned_covar" "', argument " "2"" of type '" "int""'");
+  } 
+  arg2 = (int)(val2);
+  {
+    npy_intp size[2] = {
+      -1, -1 
+    };
+    array3 = obj_to_array_contiguous_allow_conversion(swig_obj[2],
+      NPY_DOUBLE,
+      &is_new_object3);
+    if (!array3 || !require_dimensions(array3, 2) ||
+      !require_size(array3, size, 2)) SWIG_fail;
+    arg3 = (int) array_size(array3,0);
+    arg4 = (int) array_size(array3,1);
+    arg5 = (double*) array_data(array3);
+  }
+  {
+    npy_intp size[2] = {
+      -1, -1 
+    };
+    array6 = obj_to_array_contiguous_allow_conversion(swig_obj[3],
+      NPY_DOUBLE,
+      &is_new_object6);
+    if (!array6 || !require_dimensions(array6, 2) ||
+      !require_size(array6, size, 2)) SWIG_fail;
+    arg6 = (int) array_size(array6,0);
+    arg7 = (int) array_size(array6,1);
+    arg8 = (double*) array_data(array6);
+  }
+  {
+    npy_intp size[2] = {
+      -1, -1 
+    };
+    array9 = obj_to_array_contiguous_allow_conversion(swig_obj[4],
+      NPY_DOUBLE,
+      &is_new_object9);
+    if (!array9 || !require_dimensions(array9, 2) ||
+      !require_size(array9, size, 2)) SWIG_fail;
+    arg9 = (int) array_size(array9,0);
+    arg10 = (int) array_size(array9,1);
+    arg11 = (double*) array_data(array9);
+  }
+  {
+    array12 = obj_to_array_no_conversion(swig_obj[5], NPY_DOUBLE);
+    if (!array12 || !require_dimensions(array12,1) || !require_contiguous(array12)
+      || !require_native(array12)) SWIG_fail;
+    arg12 = (double*) array_data(array12);
+    arg13 = 1;
+    for (i12=0; i12 < array_numdims(array12); ++i12) arg13 *= array_size(array12,i12);
+  }
+  {
+    if(!PyArray_ISWRITEABLE(array12))
+    SWIG_exception_fail(SWIG_ValueError,"Covariance output must be writable");
+  }
+  {
+    try {
+      add_unbinned_covar(arg1,arg2,arg3,arg4,arg5,arg6,arg7,arg8,arg9,arg10,arg11,arg12,arg13);
+    }
+    finally {
+      SWIG_exception(SWIG_RuntimeError,nmt_error_message);
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  {
+    if (is_new_object3 && array3)
+    {
+      Py_DECREF(array3); 
+    }
+  }
+  {
+    if (is_new_object6 && array6)
+    {
+      Py_DECREF(array6); 
+    }
+  }
+  {
+    if (is_new_object9 && array9)
+    {
+      Py_DECREF(array9); 
+    }
+  }
+  return resultobj;
+fail:
+  {
+    if (is_new_object3 && array3)
+    {
+      Py_DECREF(array3); 
+    }
+  }
+  {
+    if (is_new_object6 && array6)
+    {
+      Py_DECREF(array6); 
+    }
+  }
+  {
+    if (is_new_object9 && array9)
+    {
+      Py_DECREF(array9); 
+    }
+  }
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap_binned_wigner_d(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
+  PyObject *resultobj = 0;
+  int arg1 ;
+  int arg2 ;
+  int arg3 ;
+  double *arg4 = (double *) 0 ;
+  int arg5 ;
+  int arg6 ;
+  double *arg7 = (double *) 0 ;
+  int arg8 ;
+  int arg9 ;
+  int *arg10 = (int *) 0 ;
+  double *arg11 = (double *) 0 ;
+  long arg12 ;
+  int val1 ;
+  int ecode1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  PyArrayObject *array3 = NULL ;
+  int is_new_object3 = 0 ;
+  PyArrayObject *array5 = NULL ;
+  int is_new_object5 = 0 ;
+  int val8 ;
+  int ecode8 = 0 ;
+  PyArrayObject *array9 = NULL ;
+  int is_new_object9 = 0 ;
+  PyObject *array11 = NULL ;
+  PyObject *swig_obj[7] ;
+  
+  if (!SWIG_Python_UnpackTuple(args, "binned_wigner_d", 7, 7, swig_obj)) SWIG_fail;
+  ecode1 = SWIG_AsVal_int(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "binned_wigner_d" "', argument " "1"" of type '" "int""'");
+  } 
+  arg1 = (int)(val1);
+  ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "binned_wigner_d" "', argument " "2"" of type '" "int""'");
+  } 
+  arg2 = (int)(val2);
+  {
+    npy_intp size[1] = {
+      -1
+    };
+    array3 = obj_to_array_contiguous_allow_conversion(swig_obj[2],
+      NPY_DOUBLE,
+      &is_new_object3);
+    if (!array3 || !require_dimensions(array3, 1) ||
+      !require_size(array3, size, 1)) SWIG_fail;
+    arg3 = (int) array_size(array3,0);
+    arg4 = (double*) array_data(array3);
+  }
+  {
+    npy_intp size[2] = {
+      -1, -1 
+    };
+    array5 = obj_to_array_contiguous_allow_conversion(swig_obj[3],
+      NPY_DOUBLE,
+      &is_new_object5);
+    if (!array5 || !require_dimensions(array5, 2) ||
+      !require_size(array5, size, 2)) SWIG_fail;
+    arg5 = (int) array_size(array5,0);
+    arg6 = (int) array_size(array5,1);
+    arg7 = (double*) array_data(array5);
+  }
+  ecode8 = SWIG_AsVal_int(swig_obj[4], &val8);
+  if (!SWIG_IsOK(ecode8)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode8), "in method '" "binned_wigner_d" "', argument " "8"" of type '" "int""'");
+  } 
+  arg8 = (int)(val8);
+  {
+    npy_intp size[1] = {
+      -1
+    };
+    array9 = obj_to_array_contiguous_allow_conversion(swig_obj[5],
+      NPY_INT,
+      &is_new_object9);
+    if (!array9 || !require_dimensions(array9, 1) ||
+      !require_size(array9, size, 1)) SWIG_fail;
+    arg9 = (int) array_size(array9,0);
+    arg10 = (int*) array_data(array9);
+  }
+  {
+    npy_intp dims[1];
+    if (!PyInt_Check(swig_obj[6]))
+    {
+      const char* typestring = pytype_string(swig_obj[6]);
+      PyErr_Format(PyExc_TypeError,
+        "Int dimension expected.  '%s' given.",
+        typestring);
+      SWIG_fail;
+    }
+    arg12 = (long) PyInt_AsLong(swig_obj[6]);
+    dims[0] = (npy_intp) arg12;
+    array11 = PyArray_SimpleNew(1, dims, NPY_DOUBLE);
+    if (!array11) SWIG_fail;
+    arg11 = (double*) array_data(array11);
+  }
+  {
+    try {
+      binned_wigner_d(arg1,arg2,arg3,arg4,arg5,arg6,arg7,arg8,arg9,arg10,arg11,arg12);
+    }
+    finally {
+      SWIG_exception(SWIG_RuntimeError,nmt_error_message);
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  {
+    resultobj = SWIG_Python_AppendOutput(resultobj,(PyObject*)array11);
+  }
+  {
+    if (is_new_object3 && array3)
+    {
+      Py_DECREF(array3); 
+    }
+  }
+  {
+    if (is_new_object5 && array5)
+    {
+      Py_DECREF(array5); 
+    }
+  }
+  {
+    if (is_new_object9 && array9)
+    {
+      Py_DECREF(array9); 
+    }
+  }
+  return resultobj;
+fail:
+  {
+    if (is_new_object3 && array3)
+    {
+      Py_DECREF(array3); 
+    }
+  }
+  {
+    if (is_new_object5 && array5)
+    {
+      Py_DECREF(array5); 
+    }
+  }
+  {
+    if (is_new_object9 && array9)
+    {
+      Py_DECREF(array9); 
     }
   }
   return NULL;
@@ -16508,8 +16872,6 @@ static PyMethodDef SwigMethods[] = {
 	 { "master_calculator_xi_pp_get", _wrap_master_calculator_xi_pp_get, METH_O, NULL},
 	 { "master_calculator_xi_mm_set", _wrap_master_calculator_xi_mm_set, METH_VARARGS, NULL},
 	 { "master_calculator_xi_mm_get", _wrap_master_calculator_xi_mm_get, METH_O, NULL},
-	 { "master_calculator_lfac_set", _wrap_master_calculator_lfac_set, METH_VARARGS, NULL},
-	 { "master_calculator_lfac_get", _wrap_master_calculator_lfac_get, METH_O, NULL},
 	 { "master_calculator_pure_any_set", _wrap_master_calculator_pure_any_set, METH_VARARGS, NULL},
 	 { "master_calculator_pure_any_get", _wrap_master_calculator_pure_any_get, METH_O, NULL},
 	 { "master_calculator_npure_0s_set", _wrap_master_calculator_npure_0s_set, METH_VARARGS, NULL},
@@ -16574,6 +16936,9 @@ static PyMethodDef SwigMethods[] = {
 	 { "apomask_flat", _wrap_apomask_flat, METH_VARARGS, NULL},
 	 { "synfast_new_flat", _wrap_synfast_new_flat, METH_VARARGS, NULL},
 	 { "comp_general_coupling_matrix", _wrap_comp_general_coupling_matrix, METH_VARARGS, NULL},
+	 { "alm2cl", _wrap_alm2cl, METH_VARARGS, NULL},
+	 { "add_unbinned_covar", _wrap_add_unbinned_covar, METH_VARARGS, NULL},
+	 { "binned_wigner_d", _wrap_binned_wigner_d, METH_VARARGS, NULL},
 	 { "comp_coupling_matrix_flat", _wrap_comp_coupling_matrix_flat, METH_VARARGS, NULL},
 	 { "workspace_flat_from_data", _wrap_workspace_flat_from_data, METH_VARARGS, NULL},
 	 { "wsp_flat_get_n_cells", _wrap_wsp_flat_get_n_cells, METH_VARARGS, NULL},
