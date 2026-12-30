@@ -357,7 +357,7 @@ static double coeff_l_minus_c(int l,int s1,int s2)
 // Contribution to nmt_binned_wigner_d from a set of nth<=NMT_WIGNER_BLOCK angles.
 // rec contains the lmax+1 values of the three coefficients of the recursion.
 static void binned_wigner_d_block(int lmax,int s1,int s2,const double *restrict rec,
-				  int nth,const double *theta,
+				  double pref,int nth,const double *theta,
 				  int ncl,const double *cls,
 				  int nband,const int *band,
 				  long ntheta,double *out)
@@ -365,7 +365,6 @@ static void binned_wigner_d_block(int lmax,int s1,int s2,const double *restrict 
   int l,it,icl,ib;
   double x[NMT_WIGNER_BLOCK],buf1[NMT_WIGNER_BLOCK],buf2[NMT_WIGNER_BLOCK];
   double *restrict d=buf1,*restrict e=buf2; //Value for l, and difference with l-1
-  double pref=exp(0.5*(lgamma(2*s1+1.)-lgamma(s1+s2+1.)-lgamma(s1-s2+1.)));
 
   for(it=0;it<nth;it++) {
     x[it]=-2*pow(sin(0.5*theta[it]),2); //cos(theta)-1
@@ -409,11 +408,13 @@ void nmt_binned_wigner_d(int lmax,int s1,int s2,int ntheta,double *theta,
 			 int ncl,double *cls,int nband,int *band,double *out)
 {
   int l,it0;
-  double *rec=my_malloc(3*(lmax+1L)*sizeof(double));
 
-  if((s1<0) || (s1<abs(s2)))
+  if((s1<0) || (s2 < -s1) || (s2>s1))
     report_error(NMT_ERROR_VALUE,"Spins must fulfil s1>=|s2|\n");
 
+  double *rec=my_malloc(3*(lmax+1L)*sizeof(double));
+  // lgamma may update the global signgam. Evaluate it outside the parallel region.
+  double pref=exp(0.5*(lgamma(2.*s1+1)-lgamma(s1+1.+s2)-lgamma(s1+1.-s2)));
   for(l=s1;l<=lmax;l++) {
     double c1=coeff_c(l+1,s1,s2);
     rec[3*l]=(2*l+1)/c1;
@@ -425,7 +426,7 @@ void nmt_binned_wigner_d(int lmax,int s1,int s2,int ntheta,double *theta,
   memset(out,0,((size_t)ncl)*nband*2*ntheta*sizeof(double));
 #pragma omp parallel for schedule(dynamic)
   for(it0=0;it0<ntheta;it0+=NMT_WIGNER_BLOCK) {
-    binned_wigner_d_block(lmax,s1,s2,rec,NMT_MIN(NMT_WIGNER_BLOCK,ntheta-it0),
+    binned_wigner_d_block(lmax,s1,s2,rec,pref,NMT_MIN(NMT_WIGNER_BLOCK,ntheta-it0),
 			  &(theta[it0]),ncl,cls,nband,band,ntheta,&(out[it0]));
   } //end omp parallel for
 

@@ -190,7 +190,9 @@ nmt_workspace_flat *nmt_compute_coupling_matrix_flat(nmt_field_flat *fl1,nmt_fie
 	  kx=-(fs->nx-ix1)*dkx;
 	  ix_here=fs->nx-ix1;
 	}
-	index_here=ix_here+(fs->nx/2+1)*iy1;
+	// The real FFT stores only kx>=0. For negative kx reflect both axes.
+	int iy_here=(ix_here==ix1 || iy1==0) ? iy1 : fs->ny-iy1;
+	index_here=ix_here+(fs->nx/2+1)*iy_here;
 	
 	maskprod[index]=(creal(cmask1[index_here])*creal(cmask2[index_here])+
 			 cimag(cmask1[index_here])*cimag(cmask2[index_here]));

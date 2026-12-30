@@ -374,8 +374,7 @@ def test_workspace_flat_compute_coupled_cell():
 def _direct_mcm_flat(mask1, mask2, lx, ly, spins, pures, beam2, i1, n1,
                      i2, n2):
     # Direct sum over all pairs of wavevectors, binned according to the band
-    # indices i1 (for the first one) and i2. The masks must be products of
-    # functions of x and y, so their power spectra are symmetric.
+    # indices i1 (for the first one) and i2.
     ny, nx = mask1.shape
     kx, ky, k = _get_k_flat(nx, ny, lx, ly)
     phi = np.arctan2(ky, kx)
@@ -430,6 +429,8 @@ def test_workspace_flat_direct_sum(spins, pures, lmin, cut_x):
     y = (np.arange(ny)+0.5)/ny
     mask1 = np.outer(np.sin(np.pi*y), x*(1-x)**2)
     mask2 = np.outer(y*(1-y), np.sin(np.pi*x)**2)
+    mask1 *= 1+np.sin(6*(x+y[:, None]))
+    mask2 *= 1+np.sin(5*(x+y[:, None]))
     pures = [(p & 1, p >> 1) for p in pures]
     # Linear beam, so the interpolation is exact
     ls = np.arange(2000.)

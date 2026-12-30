@@ -391,11 +391,11 @@ def unbin_cl(bins, nl1, dout):
 def unbin_cl_flat(bins, ncl1, nell3, dout):
     return _nmtlib.unbin_cl_flat(bins, ncl1, nell3, dout)
 
-def bin_mcmat_oneside(bins, ncl, nmcm_in, nlb1, nlb2, dout):
-    return _nmtlib.bin_mcmat_oneside(bins, ncl, nmcm_in, nlb1, nlb2, dout)
+def bin_mcmat_oneside(bins, ncl, nmcm_in, nlb1, nlb2, ldout):
+    return _nmtlib.bin_mcmat_oneside(bins, ncl, nmcm_in, nlb1, nlb2, ldout)
 
-def bin_mcmat(bins, ncl, nmcm_in, norm_type, w2, nlb1, nlb2, dout):
-    return _nmtlib.bin_mcmat(bins, ncl, nmcm_in, norm_type, w2, nlb1, nlb2, dout)
+def bin_mcmat(bins, ncl, nmcm_in, norm_type, w2, nlb1, nlb2, ldout):
+    return _nmtlib.bin_mcmat(bins, ncl, nmcm_in, norm_type, w2, nlb1, nlb2, ldout)
 
 def field_alloc_empty_flat(nx, ny, lx, ly, spin, npix_1, ncl1, pure_e, pure_b):
     return _nmtlib.field_alloc_empty_flat(nx, ny, lx, ly, spin, npix_1, ncl1, pure_e, pure_b)
@@ -424,8 +424,8 @@ def apomask_flat(nx, ny, lx, ly, npix_1, dout, aposize, apotype):
 def synfast_new_flat(nx, ny, lx, ly, nfields, seed, ncl1, ncl2, dout):
     return _nmtlib.synfast_new_flat(nx, ny, lx, ly, nfields, seed, ncl1, ncl2, dout)
 
-def comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, dout):
-    return _nmtlib.comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, dout)
+def comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, ldout):
+    return _nmtlib.comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, ldout)
 
 def alm2cl(nlb1, nlb2, dout):
     return _nmtlib.alm2cl(nlb1, nlb2, dout)

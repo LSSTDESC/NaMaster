@@ -183,8 +183,9 @@ def test_covar_flat_direct_sum(tmp_path):
     lx, ly = np.radians(10.), np.radians(8.)
     x = (np.arange(nx)+0.5)/nx
     y = (np.arange(ny)+0.5)/ny
-    # Separable masks have symmetric power spectra
-    masks = [np.outer(y**i*(1-y), x*(1-x)**i) for i in range(1, 5)]
+    # Non-separable masks test reflection of both Fourier axes.
+    masks = [np.outer(y**i*(1-y), x*(1-x)**i)*(1+np.sin(5*(x+y[:, None])))
+             for i in range(1, 5)]
     fs = [nmt.NmtFieldFlat(lx, ly, m, [m]) for m in masks]
     edges = np.arange(0, 260, 50.)
     b = nmt.NmtBinFlat(edges[:-1], edges[1:])
@@ -213,3 +214,13 @@ def test_covar_flat_direct_sum(tmp_path):
             xi2 = f[f'XI{name}_{wick}'].read()
             assert np.amax(np.abs(xi2-xi)) < 1E-10*np.amax(np.abs(xi))
     f.close()
+
+
+def test_covar_flat_large_band():
+    # The product of the mode counts overflows a 32-bit integer.
+    mask = np.ones((256, 256))
+    f = nmt.NmtFieldFlat(1, 1, mask, [mask])
+    b = nmt.NmtBinFlat(np.array([0.]), np.array([2000.]))
+    cw = nmt.NmtCovarianceWorkspaceFlat.from_fields(f, f, b)
+    xi = nmt.nmtlib.cwsp_flat_get_xi(cw.wsp, 0, 1)
+    assert np.allclose(xi, 1/mask.size, rtol=1E-11, atol=0)

@@ -127,13 +127,15 @@ def test_map2alm_empty_rings(spin):
     assert np.all(alm == 0)
 
 
-@pytest.mark.parametrize('lmax', [0, 1, 50])
+@pytest.mark.parametrize('lmax', [0, 1, 50, 513])
 def test_alm2cl(lmax):
     rng = np.random.default_rng(1234)
     n = hp.Alm.getsize(lmax)
     alms = rng.normal(size=(2, n))+1j*rng.normal(size=(2, n))
     alms[:, :lmax+1] = alms[:, :lmax+1].real
-    assert np.allclose(nmt.utils._alm2cl(*alms, lmax),
+    cl = nmt.utils._alm2cl(*alms, lmax)
+    assert np.array_equal(cl, nmt.utils._alm2cl(*alms, lmax))
+    assert np.allclose(cl,
                        hp.alm2cl(*alms, lmax=lmax), rtol=1E-13, atol=1E-15)
 
 

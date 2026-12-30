@@ -144,6 +144,16 @@ typedef struct {
  */
 void nmt_compute_couplings(int lmax,int lmax_mask,int ndef,nmt_coupling_def *defs);
 
+// General coupling with independent field and mask band limits.
+void nmt_compute_general_coupling_matrix_mask(int lmax,int lmax_mask,flouble *pcl_mask,
+                                              int s1,int s2,int n1,int n2,int parity,flouble *xi_out);
+
+// Like nmt_compute_master_coefficients, but writes into a caller-owned buffer
+// and returns NULL when out is supplied. Layout: [type][pure][mask][l][l'].
+nmt_master_calculator *nmt_compute_master_coefficients_into(
+    int lmax,int lmax_mask,int npcl,flouble **pcl_masks,int s1,int s2,int pure_any,
+    int do_teb,int l_toeplitz,int l_exact,int dl_band,flouble *out,long nout);
+
 /**
  * @brief Transforms binned power spectra into functions of angle.
  *

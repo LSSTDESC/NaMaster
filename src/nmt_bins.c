@@ -59,6 +59,8 @@ nmt_binning_scheme *nmt_bins_create(int nell,int *bpws,int *ells,flouble *weight
   int ii,nband_max=0;
 
   for(ii=0;ii<nell;ii++) {
+    if((ells[ii]<0) && (bpws[ii]>=0))
+      report_error(NMT_ERROR_VALUE,"Multipoles must be non-negative\n");
     if(ells[ii]<=lmax) {
       if(bpws[ii]>nband_max)
 	nband_max=bpws[ii];

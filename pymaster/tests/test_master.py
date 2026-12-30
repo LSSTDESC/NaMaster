@@ -1025,3 +1025,28 @@ def test_deprojection_bias_direct_sum(spin1, spin2):
     clb = clb.reshape([-1, lmax+1])
     clb2 = nmt.deprojection_bias(f1, f2, clg.reshape([-1, lmax+1]), n_iter=0)
     assert np.amax(np.abs(clb-clb2)) < 1E-10*np.amax(np.abs(clb))
+
+
+@pytest.mark.parametrize('lmax_mask', [12, 47])
+def test_workspace_mask_bandlimit(tmp_path, lmax_mask):
+    mask = np.ones(12*16**2)
+    f = nmt.NmtField(mask, None, spin=2, lmax=31, lmax_mask=lmax_mask)
+    b = nmt.NmtBin.from_lmax_linear(31, 5)
+    w = nmt.NmtWorkspace.from_fields(f, f, b)
+    fname = str(tmp_path / 'w.fits')
+    w.write_to(fname)
+    w2 = nmt.NmtWorkspace.from_file(fname)
+    assert np.array_equal(w2.pcl_mask, w.pcl_mask)
+    assert np.array_equal(w2.mcm, w.mcm)
+    # An anisotropic weight with no actual anisotropy.
+    fa = nmt.NmtField(mask, None, spin=2, lmax=31, lmax_mask=lmax_mask,
+                      mask_22=mask, mask_12=0*mask)
+    wa = nmt.NmtWorkspace.from_fields(fa, fa, b)
+    assert np.allclose(wa.mcm, w.mcm, rtol=1E-13, atol=1E-15)
+
+
+def test_master_bad_parameters():
+    with pytest.raises(ValueError):
+        nmt.get_master_coefficients(np.ones(16), 15, 0, 0, l_toeplitz=9)
+    with pytest.raises(RuntimeError):
+        nmt.NmtBin(ells=np.arange(-1, 4), bpws=np.zeros(5))

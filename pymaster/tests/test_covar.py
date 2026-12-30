@@ -522,3 +522,66 @@ def test_covar_xi_read_only():
     cw = nmt.NmtCovarianceWorkspace.from_fields(CT.f0, CT.f0)
     with pytest.raises(ValueError):
         cw.xiSS[0]['00'][:] = 0
+
+
+def test_high_ell_dipole(monkeypatch):
+    # For a dipole mask spectrum only l'=l (odd) and l'=l+-1 (even)
+    # contribute. Use singleton bands to check both, without dense matrices.
+    lmax = 8000
+    ls = np.array([2, 3, 7999, 8000], dtype=float)
+    band = np.full(lmax+1, -1, dtype=np.int32)
+    band[ls.astype(int)] = np.arange(len(ls))
+    bins = (band, np.ones(lmax+1))
+    cl = np.ones((1, lmax+1))
+    coeff = {'pp': np.array([1., 0.]).reshape(2, 1, 1, 1),
+             'mm': np.array([0., 1.]).reshape(2, 1, 1, 1)}
+    terms = [(np.array([0., 4*np.pi/3]), cl, cl, coeff)]
+    # Force several chunks, including an incomplete block at the equator.
+    monkeypatch.setattr(nmt.covariance, '_MAX_BYTES_THETA', 2**17)
+    pp, mm = nmt.covariance._bin_covar_terms(
+        terms, lmax, 4, 4, bins, bins)[:, 0]
+    ell = ls[1::2]
+    even = (ell**2-4)/(ell*(2*ell-1)*(2*ell+1))
+    odd = 4/(ls*(ls+1)*(2*ls+1))
+    assert np.allclose(pp[[0, 2], [1, 3]], even, rtol=1E-12, atol=0)
+    assert np.allclose(mm.diagonal(), odd, rtol=1E-7, atol=0)
+    assert np.max(np.abs(pp.diagonal())) < 1E-14
+    assert np.max(np.abs(mm[:2, 2:])) < 1E-14
+
+
+def test_cached_masks_and_xis(tmp_path):
+    mp = nmt.NmtMaskProducts(lmax=12)
+    cw = nmt.NmtCovarianceWorkspace.from_fields(CT.f2, CT.f2,
+                                                mask_products=mp)
+    assert np.shares_memory(cw.xiSS[0]['pp'], cw.xiSS[1]['pp'])
+    assert not mp.get_pcl(*[CT.f2]*4).flags.writeable
+    assert not mp.get_alm(CT.f2, CT.f2).flags.writeable
+    fname = str(tmp_path / 'reduced.fits')
+    cw.write_to(fname)
+    other = nmt.NmtCovarianceWorkspace.from_file(fname)
+    assert other.lmax_mask == 12
+    assert not other.xiSS[0]['pp'].flags.writeable
+    assert np.array_equal(cw.xiSS[1]['mm'], other.xiSS[1]['mm'])
+
+
+def test_unbinned_read_only_output():
+    out = np.zeros(4)
+    out.flags.writeable = False
+    cl = np.ones((1, 2))
+    with pytest.raises(ValueError):
+        nmt.nmtlib.add_unbinned_covar(1, 1, np.eye(2), cl, cl, out)
+
+
+def test_pickle_covar():
+    cw = nmt.NmtCovarianceWorkspace.from_fields(CT.f0, CT.f0)
+    # Before lazy evaluation the matrices were stored as attributes.
+    state = cw.__dict__.copy()
+    del state['_xis'], state['_mask_pcls']
+    for name in ['xiSS', 'xiSN', 'xiNS', 'xiNN']:
+        state[name] = getattr(cw, name)
+    old = object.__new__(type(cw))
+    old.__dict__.update(state)
+    for obj in (cw, old):
+        other = pickle.loads(pickle.dumps(obj))
+        assert np.array_equal(cw.xiSS[0]['00'], other.xiSS[0]['00'])
+        assert not other.xiSS[0]['00'].flags.writeable

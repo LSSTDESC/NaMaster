@@ -107,7 +107,33 @@ nmt_master_calculator *nmt_compute_master_coefficients(int lmax, int lmax_mask,
                                                        int do_teb, int l_toeplitz,
                                                        int l_exact, int dl_band)
 {
-  int ic, ip, ii;
+  return nmt_compute_master_coefficients_into(lmax,lmax_mask,npcl,pcl_masks,s1,s2,pure_any,
+                                              do_teb,l_toeplitz,l_exact,dl_band,NULL,0);
+}
+
+// Each matrix is contiguous. In Python the matrices are views into the NumPy output array.
+static flouble **matrix_rows(long nl,flouble *out,long index)
+{
+  int l;
+  flouble **rows=my_malloc(nl*sizeof(flouble *));
+  rows[0]=out ? out+index*nl*nl : my_calloc(nl*nl,sizeof(flouble));
+  for(l=1;l<nl;l++)
+    rows[l]=rows[0]+l*nl;
+  return rows;
+}
+
+static void free_calculator(nmt_master_calculator *c,int free_data);
+
+nmt_master_calculator *nmt_compute_master_coefficients_into(
+    int lmax,int lmax_mask,int npcl,flouble **pcl_masks,int s1,int s2,int pure_any,
+    int do_teb,int l_toeplitz,int l_exact,int dl_band,flouble *out,long nout)
+{
+  int ic,ip;
+  if((lmax<0) || (lmax_mask<0) || (npcl<1))
+    report_error(NMT_ERROR_VALUE,"Invalid multipole range or number of masks\n");
+  if((!pure_any || (!s1 && !s2)) && (l_toeplitz>0) &&
+     ((l_toeplitz>lmax) || (l_exact<0) || (l_exact>l_toeplitz) || (dl_band<0) || (dl_band>lmax)))
+    report_error(NMT_ERROR_VALUE,"Invalid Toeplitz parameters\n");
   nmt_master_calculator *c=my_malloc(sizeof(nmt_master_calculator));
   c->pure_any=pure_any && ((s1!=0) || (s2!=0)); //Nothing to purify for two scalars
   c->npcl=npcl;
@@ -153,38 +179,42 @@ nmt_master_calculator *nmt_compute_master_coefficients(int lmax, int lmax_mask,
     c->has_ss = (c->s1!=0) && (c->s2!=0);
   }
 
-  if(c->has_00) {
-    c->xi_00=my_malloc(c->npcl*sizeof(flouble **));
-    for(ic=0;ic<c->npcl;ic++) {
-        c->xi_00[ic]=my_malloc((c->lmax+1)*sizeof(flouble *));
-        for(ii=0;ii<=c->lmax;ii++)
-          c->xi_00[ic][ii]=my_calloc((c->lmax+1),sizeof(flouble));
+  long nl=lmax+1L;
+  long start_0s=c->has_00*npcl;
+  long start_pp=start_0s+c->has_0s*c->npure_0s*npcl;
+  long start_mm=start_pp+c->has_ss*c->npure_ss*npcl;
+  if(out) {
+    if(nout!=(start_mm+c->has_ss*c->npure_ss*npcl)*nl*nl) {
+      free(c);
+      report_error(NMT_ERROR_INCONSISTENT,"Wrong size for MASTER output\n");
     }
+    // Spin-forbidden rows and columns and purified odd terms must stay zero.
+#pragma omp parallel for
+    for(long i=0;i<nout;i+=nl)
+      memset(out+i,0,nl*sizeof(flouble));
+  }
+  if(c->has_00) {
+    c->xi_00=my_malloc(npcl*sizeof(flouble **));
+    for(ic=0;ic<npcl;ic++)
+      c->xi_00[ic]=matrix_rows(nl,out,ic);
   }
   if(c->has_0s) {
-    c->xi_0s=my_malloc(c->npcl*sizeof(flouble ***));
-    for(ic=0;ic<c->npcl;ic++) {
+    c->xi_0s=my_malloc(npcl*sizeof(flouble ***));
+    for(ic=0;ic<npcl;ic++) {
       c->xi_0s[ic]=my_malloc(c->npure_0s*sizeof(flouble **));
-      for(ip=0;ip<c->npure_0s;ip++) {
-        c->xi_0s[ic][ip]=my_malloc((c->lmax+1)*sizeof(flouble *));
-        for(ii=0;ii<=c->lmax;ii++)
-          c->xi_0s[ic][ip][ii]=my_calloc((c->lmax+1),sizeof(flouble));
-      }
+      for(ip=0;ip<c->npure_0s;ip++)
+        c->xi_0s[ic][ip]=matrix_rows(nl,out,start_0s+ip*npcl+ic);
     }
   }
   if(c->has_ss) {
-    c->xi_pp=my_malloc(c->npcl*sizeof(flouble ***));
-    c->xi_mm=my_malloc(c->npcl*sizeof(flouble ***));
-    for(ic=0;ic<c->npcl;ic++) {
+    c->xi_pp=my_malloc(npcl*sizeof(flouble ***));
+    c->xi_mm=my_malloc(npcl*sizeof(flouble ***));
+    for(ic=0;ic<npcl;ic++) {
       c->xi_pp[ic]=my_malloc(c->npure_ss*sizeof(flouble **));
       c->xi_mm[ic]=my_malloc(c->npure_ss*sizeof(flouble **));
       for(ip=0;ip<c->npure_ss;ip++) {
-        c->xi_pp[ic][ip]=my_malloc((c->lmax+1)*sizeof(flouble *));
-        c->xi_mm[ic][ip]=my_malloc((c->lmax+1)*sizeof(flouble *));
-        for(ii=0;ii<=c->lmax;ii++) {
-          c->xi_pp[ic][ip][ii]=my_calloc((c->lmax+1),sizeof(flouble));
-          c->xi_mm[ic][ip][ii]=my_calloc((c->lmax+1),sizeof(flouble));
-        }
+        c->xi_pp[ic][ip]=matrix_rows(nl,out,start_pp+ip*npcl+ic);
+        c->xi_mm[ic][ip]=matrix_rows(nl,out,start_mm+ip*npcl+ic);
       }
     }
   }
@@ -264,6 +294,10 @@ nmt_master_calculator *nmt_compute_master_coefficients(int lmax, int lmax_mask,
   free(xi_pp_std);
   free(xi_mm_std);
 
+  if(out) {
+    free_calculator(c,0);
+    return NULL;
+  }
   return c;
 }
 
@@ -274,15 +308,21 @@ void nmt_compute_general_coupling_matrix(int lmax,
 					 int parity,
 					 flouble *xi_out)
 {
+  nmt_compute_general_coupling_matrix_mask(lmax,lmax,pcl_mask,s1,s2,n1,n2,parity,xi_out);
+}
+
+void nmt_compute_general_coupling_matrix_mask(int lmax,int lmax_mask,flouble *pcl_mask,
+                                              int s1,int s2,int n1,int n2,int parity,flouble *xi_out)
+{
   int l2,l3,ip,npar=(parity==2) ? 2 : 1;
   long nls=lmax+1;
   int lstart=NMT_MAX((NMT_MAX(n1, n2)), (NMT_MAX(s1, s2)));
-  flouble *wl_mask=my_malloc(nls*sizeof(flouble));
+  flouble *wl_mask=my_malloc((lmax_mask+1L)*sizeof(flouble));
   flouble **xi_even=my_malloc(nls*sizeof(flouble *));
   flouble **xi_odd=my_malloc(nls*sizeof(flouble *));
   flouble *xi_extra=NULL;
 
-  for(l2=0;l2<=lmax;l2++)
+  for(l2=0;l2<=lmax_mask;l2++)
     wl_mask[l2]=pcl_mask[l2]*(2*l2+1)/(4*M_PI);
 
   if(parity==0) //The odd part will be added to the even one
@@ -300,7 +340,7 @@ void nmt_compute_general_coupling_matrix(int lmax,
   nmt_coupling_def def={n1, n2, s1, s2, 1, &wl_mask,
                         (parity==-1) ? NULL : &xi_even,
                         (parity==1) ? NULL : &xi_odd};
-  nmt_compute_couplings(lmax,lmax,1,&def);
+  nmt_compute_couplings(lmax,lmax_mask,1,&def);
 
 #pragma omp parallel for private(l3,ip)
   for(l2=0;l2<=lmax;l2++) {
@@ -324,12 +364,17 @@ void nmt_compute_general_coupling_matrix(int lmax,
 
 void nmt_master_calculator_free(nmt_master_calculator *c)
 {
-  int ii, ip, ic;
+  free_calculator(c,1);
+}
+
+static void free_calculator(nmt_master_calculator *c,int free_data)
+{
+  int ip, ic;
 
   if(c->has_00) {
     for(ic=0;ic<c->npcl;ic++) {
-      for(ii=0;ii<=c->lmax;ii++)
-        free(c->xi_00[ic][ii]);
+      if(free_data)
+        free(c->xi_00[ic][0]);
       free(c->xi_00[ic]);
     }
     free(c->xi_00);
@@ -337,8 +382,8 @@ void nmt_master_calculator_free(nmt_master_calculator *c)
   if(c->has_0s) {
     for(ic=0;ic<c->npcl;ic++) {
       for(ip=0;ip<c->npure_0s;ip++) {
-        for(ii=0;ii<=c->lmax;ii++)
-          free(c->xi_0s[ic][ip][ii]);
+        if(free_data)
+          free(c->xi_0s[ic][ip][0]);
         free(c->xi_0s[ic][ip]);
       }
       free(c->xi_0s[ic]);
@@ -348,9 +393,9 @@ void nmt_master_calculator_free(nmt_master_calculator *c)
   if(c->has_ss) {
     for(ic=0;ic<c->npcl;ic++) {
       for(ip=0;ip<c->npure_ss;ip++) {
-        for(ii=0;ii<=c->lmax;ii++) {
-          free(c->xi_pp[ic][ip][ii]);
-          free(c->xi_mm[ic][ip][ii]);
+        if(free_data) {
+          free(c->xi_pp[ic][ip][0]);
+          free(c->xi_mm[ic][ip][0]);
         }
         free(c->xi_pp[ic][ip]);
         free(c->xi_mm[ic][ip]);

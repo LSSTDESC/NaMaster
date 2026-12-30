@@ -67,7 +67,8 @@ print("Covariance")
 # transforming products of masks. Since we'll need several covariances
 # for fields with the same masks, we use the same NmtMaskProducts object for
 # all of them, so this is only done once. We also skip the iterations
-# in these transforms, which is accurate enough for covariances.
+# in these transforms. Check this approximation against the default
+# for your masks and spectra, particularly for E/B mixing.
 mask_products = nmt.NmtMaskProducts(n_iter=0)
 cw = nmt.NmtCovarianceWorkspace.from_fields(f0, f0, f0, f0,
                                             mask_products=mask_products)

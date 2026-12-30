@@ -224,3 +224,19 @@ def test_field_order():
         for cov in covs[1:]:
             assert np.amax(np.abs(cov-covs[0])) < 1E-10*np.amax(covs[0])
         assert len(mp._alms) == 3
+
+
+def test_reuse_catalog_noise(monkeypatch):
+    f = get_cat(ncat=10000, lmax=31, get_field=True)
+    mp = nmt.NmtMaskProducts(lmax=17)
+    cw = nmt.NmtCovarianceWorkspace.from_fields(f, f, mask_products=mp)
+    var = f.get_catalog_variance_alm()
+    var = hp.resize_alm(var, 31, 31, 17, 17)
+    corr = np.sum(f.field[0]**4)/(4*np.pi)
+    assert np.allclose(cw._mask_pcls['NN'][0], hp.alm2cl(var)-corr)
+    assert np.allclose(cw._mask_pcls['NS'][0],
+                       hp.alm2cl(var, mp.get_alm(f, f)))
+    monkeypatch.setattr(f, 'get_catalog_variance_alm', None)
+    cw2 = nmt.NmtCovarianceWorkspace.from_fields(f, f, mask_products=mp)
+    for name in ['SS', 'SN', 'NS', 'NN']:
+        assert cw._mask_pcls[name][0] is cw2._mask_pcls[name][1]

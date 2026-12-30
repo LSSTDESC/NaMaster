@@ -3030,17 +3030,6 @@ void asserting(int expression)
     report_error(NMT_ERROR_INCONSISTENT,"Passing inconsistent arguments from python\n");
 }
 
-// Copies a square matrix stored as pointers to its rows into contiguous memory
-static void copy_matrix(int lmax,double **mat,double *out)
-{
-  int ll;
-  long nls=lmax+1;
-
-#pragma omp parallel for
-  for(ll=0;ll<=lmax;ll++)
-    memcpy(&(out[nls*ll]),mat[ll],nls*sizeof(double));
-}
-
 
 
 void get_xis(int lmax, int lmax_mask,
@@ -3049,71 +3038,17 @@ void get_xis(int lmax, int lmax_mask,
 	     int do_teb, int l_toeplitz, int l_exact,
 	     int dl_band, double *ldout, long nldout)
 {
-  int imask,ipure,nmask=ncl1;
-  double **pcl_masks=my_malloc(nmask*sizeof(double *));
-
+  int imask;
   asserting(nell1==lmax_mask+1);
+  double **pcl_masks=my_malloc(ncl1*sizeof(double *));
+  for(imask=0;imask<ncl1;imask++)
+    pcl_masks[imask]=&(cls1[(long)imask*nell1]);
 
-  for(imask=0;imask<nmask;imask++)
-    pcl_masks[imask]=&(cls1[imask*nell1]);
-
-  nmt_master_calculator *c;
-  c=nmt_compute_master_coefficients(lmax, lmax_mask, nmask, pcl_masks,
-				    s1, s2, pure_any, do_teb,
-				    l_toeplitz, l_exact, dl_band);
-  long nout=0,nls=lmax+1;
-  if(c->has_00)
-    nout+=nmask*nls*nls;
-  if(c->has_0s)
-    nout+=nmask*c->npure_0s*nls*nls;
-  if(c->has_ss)
-    nout+=2*nmask*c->npure_ss*nls*nls;
-  asserting(nout==nldout);
-
-  long ind_sofar=0;
-  if(c->has_00) {
-    for(imask=0;imask<nmask;imask++) {
-      long indmask=nls*nls*imask;
-      copy_matrix(lmax, c->xi_00[imask], &(ldout[ind_sofar+indmask]));
-    }
-    ind_sofar+=nmask*nls*nls;
-  }
-
-  if(c->has_0s) {
-    for(ipure=0;ipure<c->npure_0s;ipure++) {
-      long indpure=nls*nls*nmask*ipure;
-      for(imask=0;imask<nmask;imask++) {
-	long indmask=nls*nls*imask;
-	copy_matrix(lmax, c->xi_0s[imask][ipure], &(ldout[ind_sofar+indpure+indmask]));
-      }
-    }
-    ind_sofar+=nmask*c->npure_0s*nls*nls;
-  }
-
-  if(c->has_ss) {
-    for(ipure=0;ipure<c->npure_ss;ipure++) {
-      long indpure=nls*nls*nmask*ipure;
-      for(imask=0;imask<nmask;imask++) {
-	long indmask=nls*nls*imask;
-	copy_matrix(lmax, c->xi_pp[imask][ipure], &(ldout[ind_sofar+indpure+indmask]));
-      }
-    }
-    ind_sofar+=nmask*c->npure_ss*nls*nls;
-    for(ipure=0;ipure<c->npure_ss;ipure++) {
-      long indpure=nls*nls*nmask*ipure;
-      for(imask=0;imask<nmask;imask++) {
-	long indmask=nls*nls*imask;
-	copy_matrix(lmax, c->xi_mm[imask][ipure], &(ldout[ind_sofar+indpure+indmask]));
-      }
-    }
-    ind_sofar+=nmask*c->npure_ss*nls*nls;
-  }
-
-  asserting(ind_sofar==nldout);
-
-  nmt_master_calculator_free(c);
+  nmt_compute_master_coefficients_into(lmax,lmax_mask,ncl1,pcl_masks,s1,s2,pure_any,
+                                       do_teb,l_toeplitz,l_exact,dl_band,ldout,nldout);
   free(pcl_masks);
 }
+
 void get_nell_list(nmt_binning_scheme *bins,int *iout,int niout)
 {
   asserting(bins->n_bands==niout);
@@ -3243,26 +3178,28 @@ void unbin_cl_flat(nmt_binning_scheme_flat *bins,
 }
 
 void bin_mcmat_oneside(nmt_binning_scheme *bins,int ncl,
-		       int nmcm_in,double *mcm_in,
+		       long nmcm_in,double *mcm_in,
 		       int nlb1,double *beam1,
 		       int nlb2,double *beam2,
-		       double *dout,int ndout)
+		       double *ldout,long nldout)
 {
-  asserting(nmcm_in==ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
-  asserting(ndout==ncl*ncl*(bins->ell_max+1)*bins->n_bands);
-  nmt_bin_mcm_oneside(bins,ncl,mcm_in,dout,beam1,beam2);
+  asserting(nlb1>bins->ell_max && nlb2>bins->ell_max);
+  asserting(nmcm_in==(long)ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
+  asserting(nldout==(long)ncl*ncl*(bins->ell_max+1)*bins->n_bands);
+  nmt_bin_mcm_oneside(bins,ncl,mcm_in,ldout,beam1,beam2);
 }  
 
 void bin_mcmat(nmt_binning_scheme *bins,int ncl,
-	       int nmcm_in,double *mcm_in,
+	       long nmcm_in,double *mcm_in,
 	       int norm_type,double w2,
 	       int nlb1,double *beam1,
 	       int nlb2,double *beam2,
-	       double *dout,int ndout)
+	       double *ldout,long nldout)
 {
-  asserting(nmcm_in==ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
-  asserting(ndout==ncl*ncl*bins->n_bands*bins->n_bands);
-  nmt_bin_mcm(bins,ncl,mcm_in,dout,norm_type,w2,beam1,beam2);
+  asserting(nlb1>bins->ell_max && nlb2>bins->ell_max);
+  asserting(nmcm_in==(long)ncl*ncl*(bins->ell_max+1)*(bins->ell_max+1));
+  asserting(nldout==(long)ncl*ncl*bins->n_bands*bins->n_bands);
+  nmt_bin_mcm(bins,ncl,mcm_in,ldout,norm_type,w2,beam1,beam2);
 }
 
 nmt_field_flat *field_alloc_empty_flat(int nx,int ny,double lx,double ly,int spin,
@@ -3463,51 +3400,47 @@ void synfast_new_flat(int nx,int ny,double lx,double ly,
 }
 
 void comp_general_coupling_matrix(int s1, int s2, int n1, int n2,
-				  int parity, int lmax,
-				  int nell4,double *f_ell,
-				  double *dout,int ndout)
+                                  int parity, int lmax,
+                                  int nell4,double *f_ell,
+                                  double *ldout,long nldout)
 {
-  asserting(nell4==lmax+1);
-  if(parity==2)
-    asserting(ndout==2*nell4*nell4);
-  else
-    asserting(ndout==nell4*nell4);
-  memset(dout,0,ndout*sizeof(double));
-  nmt_compute_general_coupling_matrix(lmax,f_ell,s1,s2,n1,n2,parity,dout);
+  long nl=lmax+1L;
+  asserting(nl>0 && nell4>0);
+  asserting(nldout==(parity==2 ? 2 : 1)*nl*nl);
+  memset(ldout,0,nldout*sizeof(double));
+  nmt_compute_general_coupling_matrix_mask(lmax,nell4-1,f_ell,s1,s2,n1,n2,parity,ldout);
 }
 
 // Cross-power spectrum of two sets of a_lms (stored as pairs of doubles) with mmax=lmax
 void alm2cl(int nlb1, double *beam1, int nlb2, double *beam2,
 	    double *dout, int ndout)
 {
-  int l,lmax=ndout-1;
+  int lmax=ndout-1;
   asserting(((long)nlb1)==(lmax+1L)*(lmax+2L));
   asserting(nlb1==nlb2);
-  memset(dout,0,ndout*sizeof(double));
-
-#pragma omp parallel default(shared)
-  {
-    int ll,m;
-    double *cl=my_calloc(lmax+1,sizeof(double));
-
-#pragma omp for schedule(dynamic,8)
-    for(m=0;m<=lmax;m++) {
-      long i0=m*(2L*lmax+1-m)/2; //Position of l=0
+  // Consecutive m blocks keep the accesses contiguous. Reduce in a
+  // fixed order so results are independent of thread count and scheduling.
+  int ib,l,nblock=(lmax+64)/64;
+  double *partial=my_calloc((long)ndout*nblock,sizeof(double));
+#pragma omp parallel for schedule(dynamic)
+  for(ib=0;ib<nblock;ib++) {
+    int m,ll;
+    double *cl=partial+(long)ib*ndout;
+    for(m=64*ib;m<NMT_MIN(64*(ib+1),ndout);m++) {
+      long i0=m*(2L*lmax+1-m)/2;
       double fac=m==0 ? 1 : 2;
       for(ll=m;ll<=lmax;ll++)
-	cl[ll]+=fac*(beam1[2*(i0+ll)]*beam2[2*(i0+ll)]+
-		     beam1[2*(i0+ll)+1]*beam2[2*(i0+ll)+1]);
-    } //end omp for
-#pragma omp critical
-    {
-      for(ll=0;ll<=lmax;ll++)
-	dout[ll]+=cl[ll];
-    } //end omp critical
-    free(cl);
-  } //end omp parallel
-
-  for(l=0;l<=lmax;l++)
-    dout[l]/=2*l+1.;
+        cl[ll]+=fac*(beam1[2*(i0+ll)]*beam2[2*(i0+ll)]+
+                     beam1[2*(i0+ll)+1]*beam2[2*(i0+ll)+1]);
+    }
+  }
+  for(l=0;l<=lmax;l++) {
+    double sum=0;
+    for(ib=0;ib<=l/64;ib++)
+      sum+=partial[(long)ib*ndout+l];
+    dout[l]=sum/(2*l+1.);
+  }
+  free(partial);
 }
 
 // Adds xi[l1,l2]*sum_r(row[a,b,r,l1]*col[r,l2]) to linout[l1,a,l2,b]
@@ -3519,10 +3452,11 @@ void add_unbinned_covar(int na, int nb,
 {
   int l1;
   long nl=nell11,nr=ncl21;
+  asserting(na>0 && nb>0 && nr>0 && nl>0);
   asserting(ncl11==nl);
   asserting(nell12==nl);
   asserting(nell21==nl);
-  asserting(ncl12==na*nb*nr);
+  asserting(ncl12==(long)na*nb*nr);
   asserting(nlinout==nl*nl*na*nb);
 
 #pragma omp parallel for
@@ -12603,14 +12537,14 @@ SWIGINTERN PyObject *_wrap_bin_mcmat_oneside(PyObject *SWIGUNUSEDPARM(self), PyO
   PyObject *resultobj = 0;
   nmt_binning_scheme *arg1 = (nmt_binning_scheme *) 0 ;
   int arg2 ;
-  int arg3 ;
+  long arg3 ;
   double *arg4 = (double *) 0 ;
   int arg5 ;
   double *arg6 = (double *) 0 ;
   int arg7 ;
   double *arg8 = (double *) 0 ;
   double *arg9 = (double *) 0 ;
-  int arg10 ;
+  long arg10 ;
   void *argp1 = 0 ;
   int res1 = 0 ;
   int val2 ;
@@ -12644,7 +12578,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat_oneside(PyObject *SWIGUNUSEDPARM(self), PyO
       &is_new_object3);
     if (!array3 || !require_dimensions(array3, 1) ||
       !require_size(array3, size, 1)) SWIG_fail;
-    arg3 = (int) array_size(array3,0);
+    arg3 = (long) array_size(array3,0);
     arg4 = (double*) array_data(array3);
   }
   {
@@ -12681,7 +12615,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat_oneside(PyObject *SWIGUNUSEDPARM(self), PyO
         typestring);
       SWIG_fail;
     }
-    arg10 = (int) PyInt_AsLong(swig_obj[5]);
+    arg10 = (long) PyInt_AsLong(swig_obj[5]);
     dims[0] = (npy_intp) arg10;
     array9 = PyArray_SimpleNew(1, dims, NPY_DOUBLE);
     if (!array9) SWIG_fail;
@@ -12745,7 +12679,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat(PyObject *SWIGUNUSEDPARM(self), PyObject *a
   PyObject *resultobj = 0;
   nmt_binning_scheme *arg1 = (nmt_binning_scheme *) 0 ;
   int arg2 ;
-  int arg3 ;
+  long arg3 ;
   double *arg4 = (double *) 0 ;
   int arg5 ;
   double arg6 ;
@@ -12754,7 +12688,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat(PyObject *SWIGUNUSEDPARM(self), PyObject *a
   int arg9 ;
   double *arg10 = (double *) 0 ;
   double *arg11 = (double *) 0 ;
-  int arg12 ;
+  long arg12 ;
   void *argp1 = 0 ;
   int res1 = 0 ;
   int val2 ;
@@ -12792,7 +12726,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat(PyObject *SWIGUNUSEDPARM(self), PyObject *a
       &is_new_object3);
     if (!array3 || !require_dimensions(array3, 1) ||
       !require_size(array3, size, 1)) SWIG_fail;
-    arg3 = (int) array_size(array3,0);
+    arg3 = (long) array_size(array3,0);
     arg4 = (double*) array_data(array3);
   }
   ecode5 = SWIG_AsVal_int(swig_obj[3], &val5);
@@ -12839,7 +12773,7 @@ SWIGINTERN PyObject *_wrap_bin_mcmat(PyObject *SWIGUNUSEDPARM(self), PyObject *a
         typestring);
       SWIG_fail;
     }
-    arg12 = (int) PyInt_AsLong(swig_obj[7]);
+    arg12 = (long) PyInt_AsLong(swig_obj[7]);
     dims[0] = (npy_intp) arg12;
     array11 = PyArray_SimpleNew(1, dims, NPY_DOUBLE);
     if (!array11) SWIG_fail;
@@ -14000,7 +13934,7 @@ SWIGINTERN PyObject *_wrap_comp_general_coupling_matrix(PyObject *SWIGUNUSEDPARM
   int arg7 ;
   double *arg8 = (double *) 0 ;
   double *arg9 = (double *) 0 ;
-  int arg10 ;
+  long arg10 ;
   int val1 ;
   int ecode1 = 0 ;
   int val2 ;
@@ -14071,7 +14005,7 @@ SWIGINTERN PyObject *_wrap_comp_general_coupling_matrix(PyObject *SWIGUNUSEDPARM
         typestring);
       SWIG_fail;
     }
-    arg10 = (int) PyInt_AsLong(swig_obj[7]);
+    arg10 = (long) PyInt_AsLong(swig_obj[7]);
     dims[0] = (npy_intp) arg10;
     array9 = PyArray_SimpleNew(1, dims, NPY_DOUBLE);
     if (!array9) SWIG_fail;
@@ -14291,6 +14225,10 @@ SWIGINTERN PyObject *_wrap_add_unbinned_covar(PyObject *SWIGUNUSEDPARM(self), Py
     arg12 = (double*) array_data(array12);
     arg13 = 1;
     for (i12=0; i12 < array_numdims(array12); ++i12) arg13 *= array_size(array12,i12);
+  }
+  {
+    if(!PyArray_ISWRITEABLE(array12))
+    SWIG_exception_fail(SWIG_ValueError,"Covariance output must be writable");
   }
   {
     try {

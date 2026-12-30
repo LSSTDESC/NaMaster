@@ -70,17 +70,16 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
   fcomplex *cm_a2b2=product_and_transform(fs,fla2->mask,flb2->mask);
 
   //Compute squared-mask power spectra
-  int *i_band,*i_band_nocut;
+  int *i_band;
   flouble *cl_mask_1122=my_malloc(fs->npix*sizeof(double));
   flouble *cl_mask_1221=my_malloc(fs->npix*sizeof(double));
   flouble *cosarr=dftw_malloc(fs->npix*sizeof(double));
   flouble *sinarr=dftw_malloc(fs->npix*sizeof(double));
   i_band=my_malloc(fs->npix*sizeof(int));
-  i_band_nocut=my_malloc(fs->npix*sizeof(int));
 
 #pragma omp parallel default(none)			\
   shared(cw,fs,cm_a1b1,cm_a1b2,cm_a2b1,cm_a2b2,n_cells)	\
-  shared(i_band_nocut,i_band,cl_mask_1122,cl_mask_1221)	\
+  shared(i_band,cl_mask_1122,cl_mask_1221)	\
   shared(cosarr,sinarr)
   {
     flouble dkx=2*M_PI/fs->lx;
@@ -108,7 +107,9 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
 	  kx=-(fs->nx-ix1)*dkx;
 	  ix_here=fs->nx-ix1;
 	}
-	index_here=ix_here+(fs->nx/2+1)*iy1;
+	// The real FFT stores only kx>=0. For negative kx reflect both axes.
+	int iy_here=(ix_here==ix1 || iy1==0) ? iy1 : fs->ny-iy1;
+	index_here=ix_here+(fs->nx/2+1)*iy_here;
 	
 	cl_mask_1122[index]=(creal(cm_a1b1[index_here])*creal(cm_a2b2[index_here])+
 			     cimag(cm_a1b1[index_here])*cimag(cm_a2b2[index_here]));
@@ -123,7 +124,6 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
 	}
 	else
 	  i_band[index]=-1;
-	i_band_nocut[index]=ik;
 	if(kmod>0) {
 	  c=kx/kmod;
 	  s=ky/kmod;
@@ -185,8 +185,8 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
       int ib2;
       for(ib2=0;ib2<cw->bin->n_bands;ib2++) {
 	flouble norm;
-	if(n_cells[ib1]*n_cells[ib2]>0)
-	  norm=fac_norm/(n_cells[ib1]*n_cells[ib2]);
+	if(n_cells[ib1] && n_cells[ib2])
+	  norm=fac_norm/((double)n_cells[ib1]*n_cells[ib2]);
 	else
 	  norm=0;
 	cw->xi00_1122[ib1][ib2]*=norm;
@@ -202,7 +202,6 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
   } //end omp parallel
     
   free(i_band);
-  free(i_band_nocut);
   free(cl_mask_1122);
   free(cl_mask_1221);
   dftw_free(cosarr);

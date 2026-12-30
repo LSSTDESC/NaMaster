@@ -49,9 +49,9 @@ static void apodize_mask_CX(nmt_flatsky_info *fs,flouble *mask_in,flouble *mask_
     double x_thr=aporad;
     double inv_x_thr=1./x_thr;
     flouble dx=fs->lx/fs->nx;
-    flouble dy=fs->lx/fs->nx;
-    int nx_patch=(int)(1.2*aporad/dx);
-    int ny_patch=(int)(1.2*aporad/dy);
+    flouble dy=fs->ly/fs->ny;
+    int nx_patch=(int)NMT_MIN(fs->nx-1,1.2*aporad/dx);
+    int ny_patch=(int)NMT_MIN(fs->ny-1,1.2*aporad/dy);
     rarr=my_malloc((2*ny_patch+1)*sizeof(flouble *));
     for(iy=0;iy<=2*ny_patch;iy++) {
       int ix;
@@ -119,9 +119,9 @@ static void apodize_mask_smooth(nmt_flatsky_info *fs,flouble *mask_in,flouble *m
     flouble **rarr;
     double x_thr=2.5*aporad;
     flouble dx=fs->lx/fs->nx;
-    flouble dy=fs->lx/fs->nx;
-    int nx_patch=(int)(1.2*x_thr/dx);
-    int ny_patch=(int)(1.2*x_thr/dy);
+    flouble dy=fs->ly/fs->ny;
+    int nx_patch=(int)NMT_MIN(fs->nx-1,1.2*x_thr/dx);
+    int ny_patch=(int)NMT_MIN(fs->ny-1,1.2*x_thr/dy);
     rarr=my_malloc((2*ny_patch+1)*sizeof(flouble *));
     for(iy=0;iy<=2*ny_patch;iy++) {
       int ix;
