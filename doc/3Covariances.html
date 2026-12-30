@@ -8081,12 +8081,12 @@ I.e. the covariance depends on four other, potentially distinct, power spectra: 
 <span class="n">mask_binary</span><span class="p">[</span><span class="n">hp</span><span class="o">.</span><span class="n">query_disc</span><span class="p">(</span><span class="n">nside_hi</span><span class="p">,</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="mi">40</span><span class="p">))]</span> <span class="o">=</span> <span class="mi">1</span>
 
 <span class="c1"># Apodised mask</span>
-<span class="c1"># We use a 5-degree "C1" apodisation (see Grain et al. 2009).</span>
+<span class="c1"># We use a 10-degree "C1" apodisation (see Grain et al. 2009).</span>
 <span class="n">mask</span> <span class="o">=</span> <span class="n">hp</span><span class="o">.</span><span class="n">ud_grade</span><span class="p">(</span><span class="n">nmt</span><span class="o">.</span><span class="n">mask_apodization</span><span class="p">(</span><span class="n">mask_binary</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">,</span> <span class="s2">"C1"</span><span class="p">),</span> <span class="n">nside_out</span><span class="o">=</span><span class="n">nside</span><span class="p">)</span>
 <span class="n">maskbin</span> <span class="o">=</span> <span class="n">mask</span> <span class="o">&gt;</span> <span class="mi">0</span>
 
 <span class="c1"># Simulator</span>
-<span class="k">def</span> <span class="nf">gen_sim</span><span class="p">():</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">gen_sim</span><span class="p">():</span>
     <span class="n">elm</span><span class="p">,</span> <span class="n">blm</span> <span class="o">=</span> <span class="n">hp</span><span class="o">.</span><span class="n">synalm</span><span class="p">([</span><span class="n">cl_ee</span><span class="p">,</span> <span class="n">cl_bb</span><span class="p">,</span> <span class="mi">0</span><span class="o">*</span><span class="n">cl_ee</span><span class="p">],</span>
                          <span class="n">lmax</span><span class="o">=</span><span class="mi">3</span><span class="o">*</span><span class="n">nside</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">new</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
     <span class="n">qmap</span><span class="p">,</span> <span class="n">umap</span> <span class="o">=</span> <span class="n">hp</span><span class="o">.</span><span class="n">alm2map_spin</span><span class="p">([</span><span class="n">elm</span><span class="p">,</span> <span class="n">blm</span><span class="p">],</span> <span class="n">nside</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">lmax</span><span class="o">=</span><span class="mi">3</span><span class="o">*</span><span class="n">nside</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span>
@@ -8123,7 +8123,7 @@ I.e. the covariance depends on four other, potentially distinct, power spectra: 
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<p>Now let us compute the $E$ and $B$ power spectra for 1000 realisations. We'll check the result of using $B$-mode purification or not.</p>
+<p>Now let us compute the $E$ and $B$ power spectra for 100 realisations. We'll check the result of using $B$-mode purification or not.</p>
 </div>
 </div>
 </div>

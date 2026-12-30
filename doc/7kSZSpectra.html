@@ -7935,8 +7935,8 @@ Decoupling PCLs...
 <span class="n">fsky_comb</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">((</span><span class="n">tmask_hp</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">gmask_hp</span><span class="p">))</span> 
 
 <span class="nb">print</span><span class="p">(</span><span class="s2">"Computing covariance workspace..."</span><span class="p">)</span>
-<span class="c1"># This takes 10 min on a 10-core machine!</span>
-<span class="c1"># This is due to the large ell_max we use here.</span>
+<span class="c1"># Most of the time is spent transforming products of masks.</span>
+<span class="c1"># This can be slow due to the large ell_max we use here.</span>
 <span class="c1"># It is recommended to run this on several cores.</span>
 <span class="n">cw</span> <span class="o">=</span> <span class="n">nmt</span><span class="o">.</span><span class="n">NmtCovarianceWorkspace</span><span class="o">.</span><span class="n">from_fields</span><span class="p">(</span><span class="n">f_tmap</span><span class="p">,</span> <span class="n">f_gmask</span><span class="p">,</span> <span class="n">f_tmap</span><span class="p">,</span> <span class="n">f_gmask</span><span class="p">)</span> 
 
