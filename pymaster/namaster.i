@@ -20,6 +20,7 @@
 %apply (int* ARGOUT_ARRAY1, int DIM1) {(int* iout, int niout)};
 %apply (double* ARGOUT_ARRAY1, int DIM1) {(double* dout, int ndout)};
 %apply (double* ARGOUT_ARRAY1, long DIM1) {(double* ldout, long nldout)};
+%apply (double* INPLACE_ARRAY1, long DIM1) {(double* linout, long nlinout)};
 %apply (int DIM1,double *IN_ARRAY1) {(int npix_1,double *mask),
      (int nmcm_in,double *mcm_in),
      (int nell3,double *weights),
@@ -554,6 +555,53 @@ void alm2cl(int nlb1, double *beam1, int nlb2, double *beam2,
 
   for(l=0;l<=lmax;l++)
     dout[l]/=2*l+1.;
+}
+
+// Adds xi[l1,l2]*sum_r(row[a,b,r,l1]*col[r,l2]) to linout[l1,a,l2,b]
+void add_unbinned_covar(int na, int nb,
+			int ncl11, int nell11, double *c11, // xi
+			int ncl12, int nell12, double *c12, // row
+			int ncl21, int nell21, double *c21, // col
+			double *linout, long nlinout)
+{
+  int l1;
+  long nl=nell11,nr=ncl21;
+  asserting(ncl11==nl);
+  asserting(nell12==nl);
+  asserting(nell21==nl);
+  asserting(ncl12==na*nb*nr);
+  asserting(nlinout==nl*nl*na*nb);
+
+#pragma omp parallel for
+  for(l1=0;l1<nl;l1++) {
+    int a,b;
+    long l2,r;
+    double *v=my_malloc(nl*sizeof(double));
+    double *xi=&(c11[l1*nl]);
+    for(a=0;a<na;a++) {
+      for(b=0;b<nb;b++) {
+	int any=0;
+	double *out=&(linout[(l1*na+a)*nl*nb+b]);
+	for(r=0;r<nr;r++) {
+	  double f=c12[((a*nb+b)*nr+r)*nl+l1];
+	  double *col=&(c21[r*nl]);
+	  if(f==0)
+	    continue;
+	  if(!any) {
+	    memset(v,0,nl*sizeof(double));
+	    any=1;
+	  }
+	  for(l2=0;l2<nl;l2++)
+	    v[l2]+=f*col[l2];
+	}
+	if(any) {
+	  for(l2=0;l2<nl;l2++)
+	    out[l2*nb]+=xi[l2]*v[l2];
+	}
+      }
+    }
+    free(v);
+  } //end omp parallel for
 }
 
 void binned_wigner_d(int s1, int s2,

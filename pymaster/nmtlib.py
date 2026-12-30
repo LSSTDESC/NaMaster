@@ -430,6 +430,9 @@ def comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, dout):
 def alm2cl(nlb1, nlb2, dout):
     return _nmtlib.alm2cl(nlb1, nlb2, dout)
 
+def add_unbinned_covar(na, nb, ncl11, ncl12, ncl21, linout):
+    return _nmtlib.add_unbinned_covar(na, nb, ncl11, ncl12, ncl21, linout)
+
 def binned_wigner_d(s1, s2, nell4, ncl1, nband, nell2, ldout):
     return _nmtlib.binned_wigner_d(s1, s2, nell4, ncl1, nband, nell2, ldout)
 

@@ -2,6 +2,7 @@ import pytest
 import numpy as np
 import healpy as hp
 import pymaster as nmt
+import pickle
 import warnings
 import sys
 
@@ -452,7 +453,72 @@ def test_mask_products():
     assert len(mp._masks) == 2
     assert len(mp._alms) == 3
 
+    # Lower lmax
+    mp = nmt.NmtMaskProducts(n_iter=0, lmax=20)
+    cw = nmt.NmtCovarianceWorkspace.from_fields(*fs[:2], mask_products=mp)
+    cw2 = nmt.NmtCovarianceWorkspace.from_fields(*fs[:2],
+                                                 mask_products=mp0)
+    pcl = np.concatenate([mp.get_pcl(fs[0], fs[0], fs[1], fs[1]),
+                          np.zeros(3*nside-21)])
+    assert np.allclose(pcl[:21], cw2._mask_pcls['SS'][0][:21],
+                       rtol=0, atol=1E-14*pcl[0])
+    cw2._set_mask_pcls('SS', pcl, pcl)
+    assert np.allclose(cw.xiSS[0]['0s'], cw2.xiSS[0]['0s'],
+                       rtol=0, atol=1E-14*pcl[0])
+
+    # Copies
+    mp2 = pickle.loads(pickle.dumps(mp))
+    assert mp2._get_mask_index(fs[1]) == 0
+    assert np.all(mp2.get_pcl(*[fs[0]]*4) == pcl[:21])
+    assert len(mp2._alms) == 1
+
+    for args in [{'n_iter': -1}, {'lmax': -1}]:
+        with pytest.raises(ValueError):
+            nmt.NmtMaskProducts(**args)
+
     # Masks are only the same if transformed in the same way
+    mp = nmt.NmtMaskProducts()
+    mp._get_mask_index(fs[0])
     f = nmt.NmtField(m1, None, spin=0, n_iter_mask=1)
-    assert mp._get_mask_index(f) == 2
+    assert mp._get_mask_index(f) == 1
+    # Masks different in a single pixel
+    m3 = m1.copy()
+    m3[1] *= 0.5
+    assert mp._get_mask_index(nmt.NmtField(m3, None, spin=0)) == 2
     assert mp0._get_mask_index(f) == 0
+
+
+def test_mask_products_pixelizations():
+    # The product of masks with different pixelizations depends on the order
+    lmax = 40
+    fs = []
+    for nside in [16, 32]:
+        th, ph = hp.pix2ang(nside, np.arange(hp.nside2npix(nside)))
+        fs.append(nmt.NmtField(np.clip(1.5+0.2*np.sin(ph)-th, 0, 1), None,
+                               spin=0, lmax=lmax, lmax_mask=lmax))
+    mp = nmt.NmtMaskProducts()
+    for f1, f2 in [fs, fs[::-1]]:
+        alm = nmt.NmtMaskProducts().get_alm(f1, f2)
+        assert np.array_equal(mp.get_alm(f1, f2), alm)
+    assert len(mp._alms) == 2
+
+
+def test_covar_different_bins_same_number():
+    # Different binnings with the same number of bands
+    lmax = CT.lmax
+    ells = np.arange(lmax+1)
+    cl = [1/(ells+10.)]
+    b1 = nmt.NmtBin(bpws=ells//32, ells=ells, lmax=lmax)
+    b2 = nmt.NmtBin(bpws=ells//32, ells=ells, lmax=lmax, weights=1.+ells)
+    cw = nmt.NmtCovarianceWorkspace.from_fields(CT.f0, CT.f0)
+    ws = [nmt.NmtWorkspace.from_fields(CT.f0, CT.f0, b) for b in [b1, b2]]
+    covar = cw.gaussian_covariance(cl, cl, cl, cl, *ws)
+    covar_l = cw.gaussian_covariance(cl, cl, cl, cl, *ws, coupled=True)
+    covar_l = _bin_covar(covar_l, *ws)
+    assert np.amax(np.abs(covar-covar_l)) < 1E-11*np.amax(covar)
+
+
+def test_covar_xi_read_only():
+    cw = nmt.NmtCovarianceWorkspace.from_fields(CT.f0, CT.f0)
+    with pytest.raises(ValueError):
+        cw.xiSS[0]['00'][:] = 0

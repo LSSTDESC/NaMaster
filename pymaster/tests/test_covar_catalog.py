@@ -197,3 +197,30 @@ def test_catalog_covar_io(tmp_path):
     cw2 = nmt.NmtCovarianceWorkspace.from_file(fname)
     for name in ['has_SN', 'has_NS', 'has_NN']:
         assert np.array_equal(getattr(cw, name), getattr(cw2, name))
+
+
+def test_field_order():
+    # Covariances shouldn't depend on the order of the fields, including
+    # noise terms, whether or not mask products are reused.
+    fc = get_cat(seed=1234, get_field=True)
+    lmax = fc.ainfo_mask.lmax
+    nside = 64
+    th, ph = hp.pix2ang(nside, np.arange(hp.nside2npix(nside)))
+    fm = nmt.NmtField(np.clip(1.5+0.2*np.sin(ph)-th, 0, 1), None, spin=0,
+                      lmax=lmax, lmax_mask=lmax)
+    b = nmt.NmtBin.from_lmax_linear(lmax=lmax, nlb=10)
+    cl = np.atleast_2d(get_cl_in()[1])
+    for lmx in [None, lmax//2]:
+        mp = nmt.NmtMaskProducts(lmax=lmx)
+        covs = []
+        for fs in [(fc, fm, fc, fm), (fc, fm, fm, fc),
+                   (fm, fc, fc, fm), (fm, fc, fm, fc)]:
+            wa = nmt.NmtWorkspace.from_fields(fs[0], fs[1], b)
+            wb = nmt.NmtWorkspace.from_fields(fs[2], fs[3], b)
+            for m in [mp, nmt.NmtMaskProducts(lmax=lmx)]:
+                cw = nmt.NmtCovarianceWorkspace.from_fields(
+                    *fs, mask_products=m)
+                covs.append(cw.gaussian_covariance(cl, cl, cl, cl, wa, wb))
+        for cov in covs[1:]:
+            assert np.amax(np.abs(cov-covs[0])) < 1E-10*np.amax(covs[0])
+        assert len(mp._alms) == 3

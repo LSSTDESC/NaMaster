@@ -339,9 +339,21 @@ void nmt_compute_couplings(int lmax,int lmax_mask,int ndef,nmt_coupling_def *def
   free(tasks);
 }
 
+// l-coeff_c(l) for l>=max(|s1|,|s2|), without cancellations
+static double coeff_l_minus_c(int l,int s1,int s2)
+{
+  if(l==0)
+    return 0;
+  double l2=((double)l)*l;
+  double a=s1*s1/l2,b=s2*s2/l2;
+  return l*(a+b-a*b)/(1+sqrt((1-a)*(1-b)));
+}
+
 // Number of angles done at a time by nmt_binned_wigner_d
 #define NMT_WIGNER_BLOCK 64
 
+// The recursion is done for the differences between consecutive multipoles, as a function of
+// cos(theta)-1. This avoids losing precision for small angles at high l.
 // Contribution to nmt_binned_wigner_d from a set of nth<=NMT_WIGNER_BLOCK angles.
 // rec contains the lmax+1 values of the three coefficients of the recursion.
 static void binned_wigner_d_block(int lmax,int s1,int s2,const double *restrict rec,
@@ -352,13 +364,13 @@ static void binned_wigner_d_block(int lmax,int s1,int s2,const double *restrict 
 {
   int l,it,icl,ib;
   double x[NMT_WIGNER_BLOCK],buf1[NMT_WIGNER_BLOCK],buf2[NMT_WIGNER_BLOCK];
-  double *restrict d=buf1,*restrict d_prev=buf2; //Values for l and l-1
+  double *restrict d=buf1,*restrict e=buf2; //Value for l, and difference with l-1
   double pref=exp(0.5*(lgamma(2*s1+1.)-lgamma(s1+s2+1.)-lgamma(s1-s2+1.)));
 
   for(it=0;it<nth;it++) {
-    x[it]=cos(theta[it]);
+    x[it]=-2*pow(sin(0.5*theta[it]),2); //cos(theta)-1
     d[it]=pref*pow(cos(0.5*theta[it]),s1+s2)*pow(sin(0.5*theta[it]),s1-s2);
-    d_prev[it]=0;
+    e[it]=d[it];
   }
 
   for(l=s1;l<=lmax;l++) {
@@ -375,11 +387,10 @@ static void binned_wigner_d_block(int lmax,int s1,int s2,const double *restrict 
     }
     if(l<lmax) {
       double a=rec[3*l],b=rec[3*l+1],c=rec[3*l+2];
-      for(it=0;it<nth;it++)
-	d_prev[it]=a*(x[it]-b)*d[it]-c*d_prev[it];
-      double *tmp=d;
-      d=d_prev;
-      d_prev=tmp;
+      for(it=0;it<nth;it++) {
+	e[it]=(a*x[it]+b)*d[it]+c*e[it];
+	d[it]+=e[it];
+      }
     }
   }
 
@@ -406,7 +417,8 @@ void nmt_binned_wigner_d(int lmax,int s1,int s2,int ntheta,double *theta,
   for(l=s1;l<=lmax;l++) {
     double c1=coeff_c(l+1,s1,s2);
     rec[3*l]=(2*l+1)/c1;
-    rec[3*l+1]=coeff_b(l,s1,s2);
+    rec[3*l+1]=(coeff_l_minus_c(l,s1,s2)+coeff_l_minus_c(l+1,s1,s2)-
+		(2*l+1)*coeff_b(l,s1,s2))/c1;
     rec[3*l+2]=coeff_c(l,s1,s2)/c1;
   }
 

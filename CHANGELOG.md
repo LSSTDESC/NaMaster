@@ -3,8 +3,10 @@
 - Fixed mode-coupling coefficients of spin-s fields (s different from 0 or 2) with purified spin-2 ones when the latter is the second field
 - The mask power spectrum can be shorter than lmax
 - Much faster Gaussian covariances (`NmtCovarianceWorkspace.gaussian_covariance`), using less memory
-- Binned Gaussian covariances are calculated directly from the correlation functions of the masks, without computing or storing any coupling matrices. These are only calculated when needed (for `coupled=True`, with the Toeplitz approximation, or to write them to file)
-- Added `NmtMaskProducts`, to share transforms of mask products between all the blocks of a covariance matrix, and optionally do them without iterations
+- Binned Gaussian covariances are calculated directly from the correlation functions of the masks, without computing or storing any coupling matrices. These are only calculated when needed (for `coupled=True`, with the Toeplitz approximation, or to write them to file). The attributes `xiSS`, `xiSN`, `xiNS` and `xiNN` of `NmtCovarianceWorkspace` are now read-only
+- Faster unbinned Gaussian covariances (`coupled=True`)
+- Added `NmtMaskProducts`, to share transforms of mask products between all the blocks of a covariance matrix, and optionally do them without iterations or up to a lower multipole
+- Fixed missing noise terms in covariances where the second field is a catalog and also the third one, but the first one is not a catalog
 - Fixed error when writing covariance workspaces for catalogs with noise terms in only one of the Wick contractions
 - Flat-sky mode-coupling matrices and covariance coupling coefficients calculated with FFTs rather than sums over all pairs of pixels
 - Faster mask apodization. This also fixes pixels near the poles missed by the "Smooth" apodization, and errors for some apodization scales close to the pixel size

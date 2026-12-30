@@ -3510,6 +3510,53 @@ void alm2cl(int nlb1, double *beam1, int nlb2, double *beam2,
     dout[l]/=2*l+1.;
 }
 
+// Adds xi[l1,l2]*sum_r(row[a,b,r,l1]*col[r,l2]) to linout[l1,a,l2,b]
+void add_unbinned_covar(int na, int nb,
+			int ncl11, int nell11, double *c11, // xi
+			int ncl12, int nell12, double *c12, // row
+			int ncl21, int nell21, double *c21, // col
+			double *linout, long nlinout)
+{
+  int l1;
+  long nl=nell11,nr=ncl21;
+  asserting(ncl11==nl);
+  asserting(nell12==nl);
+  asserting(nell21==nl);
+  asserting(ncl12==na*nb*nr);
+  asserting(nlinout==nl*nl*na*nb);
+
+#pragma omp parallel for
+  for(l1=0;l1<nl;l1++) {
+    int a,b;
+    long l2,r;
+    double *v=my_malloc(nl*sizeof(double));
+    double *xi=&(c11[l1*nl]);
+    for(a=0;a<na;a++) {
+      for(b=0;b<nb;b++) {
+	int any=0;
+	double *out=&(linout[(l1*na+a)*nl*nb+b]);
+	for(r=0;r<nr;r++) {
+	  double f=c12[((a*nb+b)*nr+r)*nl+l1];
+	  double *col=&(c21[r*nl]);
+	  if(f==0)
+	    continue;
+	  if(!any) {
+	    memset(v,0,nl*sizeof(double));
+	    any=1;
+	  }
+	  for(l2=0;l2<nl;l2++)
+	    v[l2]+=f*col[l2];
+	}
+	if(any) {
+	  for(l2=0;l2<nl;l2++)
+	    out[l2*nb]+=xi[l2]*v[l2];
+	}
+      }
+    }
+    free(v);
+  } //end omp parallel for
+}
+
 void binned_wigner_d(int s1, int s2,
 		     int nell4, double *f_ell, // theta
 		     int ncl1, int nell1, double *cls1,
@@ -14158,6 +14205,144 @@ fail:
 }
 
 
+SWIGINTERN PyObject *_wrap_add_unbinned_covar(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
+  PyObject *resultobj = 0;
+  int arg1 ;
+  int arg2 ;
+  int arg3 ;
+  int arg4 ;
+  double *arg5 = (double *) 0 ;
+  int arg6 ;
+  int arg7 ;
+  double *arg8 = (double *) 0 ;
+  int arg9 ;
+  int arg10 ;
+  double *arg11 = (double *) 0 ;
+  double *arg12 = (double *) 0 ;
+  long arg13 ;
+  int val1 ;
+  int ecode1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  PyArrayObject *array3 = NULL ;
+  int is_new_object3 = 0 ;
+  PyArrayObject *array6 = NULL ;
+  int is_new_object6 = 0 ;
+  PyArrayObject *array9 = NULL ;
+  int is_new_object9 = 0 ;
+  PyArrayObject *array12 = NULL ;
+  int i12 = 1 ;
+  PyObject *swig_obj[6] ;
+  
+  if (!SWIG_Python_UnpackTuple(args, "add_unbinned_covar", 6, 6, swig_obj)) SWIG_fail;
+  ecode1 = SWIG_AsVal_int(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "add_unbinned_covar" "', argument " "1"" of type '" "int""'");
+  } 
+  arg1 = (int)(val1);
+  ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "add_unbinned_covar" "', argument " "2"" of type '" "int""'");
+  } 
+  arg2 = (int)(val2);
+  {
+    npy_intp size[2] = {
+      -1, -1 
+    };
+    array3 = obj_to_array_contiguous_allow_conversion(swig_obj[2],
+      NPY_DOUBLE,
+      &is_new_object3);
+    if (!array3 || !require_dimensions(array3, 2) ||
+      !require_size(array3, size, 2)) SWIG_fail;
+    arg3 = (int) array_size(array3,0);
+    arg4 = (int) array_size(array3,1);
+    arg5 = (double*) array_data(array3);
+  }
+  {
+    npy_intp size[2] = {
+      -1, -1 
+    };
+    array6 = obj_to_array_contiguous_allow_conversion(swig_obj[3],
+      NPY_DOUBLE,
+      &is_new_object6);
+    if (!array6 || !require_dimensions(array6, 2) ||
+      !require_size(array6, size, 2)) SWIG_fail;
+    arg6 = (int) array_size(array6,0);
+    arg7 = (int) array_size(array6,1);
+    arg8 = (double*) array_data(array6);
+  }
+  {
+    npy_intp size[2] = {
+      -1, -1 
+    };
+    array9 = obj_to_array_contiguous_allow_conversion(swig_obj[4],
+      NPY_DOUBLE,
+      &is_new_object9);
+    if (!array9 || !require_dimensions(array9, 2) ||
+      !require_size(array9, size, 2)) SWIG_fail;
+    arg9 = (int) array_size(array9,0);
+    arg10 = (int) array_size(array9,1);
+    arg11 = (double*) array_data(array9);
+  }
+  {
+    array12 = obj_to_array_no_conversion(swig_obj[5], NPY_DOUBLE);
+    if (!array12 || !require_dimensions(array12,1) || !require_contiguous(array12)
+      || !require_native(array12)) SWIG_fail;
+    arg12 = (double*) array_data(array12);
+    arg13 = 1;
+    for (i12=0; i12 < array_numdims(array12); ++i12) arg13 *= array_size(array12,i12);
+  }
+  {
+    try {
+      add_unbinned_covar(arg1,arg2,arg3,arg4,arg5,arg6,arg7,arg8,arg9,arg10,arg11,arg12,arg13);
+    }
+    finally {
+      SWIG_exception(SWIG_RuntimeError,nmt_error_message);
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  {
+    if (is_new_object3 && array3)
+    {
+      Py_DECREF(array3); 
+    }
+  }
+  {
+    if (is_new_object6 && array6)
+    {
+      Py_DECREF(array6); 
+    }
+  }
+  {
+    if (is_new_object9 && array9)
+    {
+      Py_DECREF(array9); 
+    }
+  }
+  return resultobj;
+fail:
+  {
+    if (is_new_object3 && array3)
+    {
+      Py_DECREF(array3); 
+    }
+  }
+  {
+    if (is_new_object6 && array6)
+    {
+      Py_DECREF(array6); 
+    }
+  }
+  {
+    if (is_new_object9 && array9)
+    {
+      Py_DECREF(array9); 
+    }
+  }
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap_binned_wigner_d(PyObject *SWIGUNUSEDPARM(self), PyObject *args) {
   PyObject *resultobj = 0;
   int arg1 ;
@@ -16814,6 +16999,7 @@ static PyMethodDef SwigMethods[] = {
 	 { "synfast_new_flat", _wrap_synfast_new_flat, METH_VARARGS, NULL},
 	 { "comp_general_coupling_matrix", _wrap_comp_general_coupling_matrix, METH_VARARGS, NULL},
 	 { "alm2cl", _wrap_alm2cl, METH_VARARGS, NULL},
+	 { "add_unbinned_covar", _wrap_add_unbinned_covar, METH_VARARGS, NULL},
 	 { "binned_wigner_d", _wrap_binned_wigner_d, METH_VARARGS, NULL},
 	 { "comp_coupling_matrix_flat", _wrap_comp_coupling_matrix_flat, METH_VARARGS, NULL},
 	 { "workspace_flat_from_data", _wrap_workspace_flat_from_data, METH_VARARGS, NULL},
