@@ -472,11 +472,11 @@ class NmtField(object):
         maps = maps_u*mask[None, :]
         # Compute alms
         alms = ut.map2alm(maps, 2, self.minfo,
-                          self.ainfo_mask, n_iter=n_iter)
+                          self.ainfo, n_iter=n_iter)
 
         # 2. Spin-1 mask bit
-        # Compute spin-1 mask
-        ls = np.arange(self.ainfo_mask.lmax+1)
+        # The filters act on both the mask and the field.
+        ls = np.arange(max(self.ainfo_mask.lmax, self.ainfo.lmax)+1)
         # The minus sign is because of the definition of E-modes
         fl = -np.sqrt((ls+1.0)*ls)
         walm = hp.almxfl(alm_mask, fl,

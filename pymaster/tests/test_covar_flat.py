@@ -162,6 +162,23 @@ def test_workspace_covar_flat_errors():
                                          CT.f0, CT.f0, CT.b_half)
 
 
+def test_covar_flat_geometry():
+    mask = np.ones((10, 12))
+    f = nmt.NmtFieldFlat(1., 1., mask, [mask])
+    g = nmt.NmtFieldFlat(2., 1., mask, [mask])
+    b = nmt.NmtBinFlat([0., 20.], [20., 40.])
+    other = nmt.NmtBinFlat([0., 21.], [21., 40.])
+    with pytest.raises(RuntimeError):
+        nmt.NmtCovarianceWorkspaceFlat.from_fields(f, g, b)
+    with pytest.raises(RuntimeError):
+        nmt.NmtCovarianceWorkspaceFlat.from_fields(f, f, b, bin_b=other)
+    cw = nmt.NmtCovarianceWorkspaceFlat.from_fields(f, f, b)
+    w = nmt.NmtWorkspaceFlat.from_fields(f, f, other)
+    cl = np.ones((1, 50))
+    with pytest.raises(RuntimeError):
+        cw.gaussian_covariance(0, 0, 0, 0, np.arange(50), cl, cl, cl, cl, w)
+
+
 def test_covar_deprecated():
     cw = nmt.NmtCovarianceWorkspaceFlat.from_fields(
         CT.f0, CT.f0, CT.b)
@@ -177,9 +194,11 @@ def test_covar_deprecated():
     assert np.all((covar1 == covar2).flatten())
 
 
-def test_covar_flat_direct_sum(tmp_path):
-    # Compare coupling coefficients with a direct sum over all pixel pairs
-    nx, ny = 12, 9
+@pytest.mark.parametrize("ny", [9, 10])
+def test_covar_flat_direct_sum(tmp_path, ny):
+    # Include both Nyquist axes on the even grid. Otherwise isotropic
+    # averages can hide the error from reflecting only one Fourier axis.
+    nx = 12
     lx, ly = np.radians(10.), np.radians(8.)
     x = (np.arange(nx)+0.5)/nx
     y = (np.arange(ny)+0.5)/ny
@@ -187,7 +206,7 @@ def test_covar_flat_direct_sum(tmp_path):
     masks = [np.outer(y**i*(1-y), x*(1-x)**i)*(1+np.sin(5*(x+y[:, None])))
              for i in range(1, 5)]
     fs = [nmt.NmtFieldFlat(lx, ly, m, [m]) for m in masks]
-    edges = np.arange(0, 260, 50.)
+    edges = np.arange(0, 351 if ny == 10 else 260, 50.)
     b = nmt.NmtBinFlat(edges[:-1], edges[1:])
     cw = nmt.NmtCovarianceWorkspaceFlat.from_fields(fs[0], fs[1], b,
                                                     fs[2], fs[3], b)

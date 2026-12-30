@@ -17,6 +17,8 @@ BT = BinTesterFlat()
 
 def test_bins_flat_errors():
     # Tests raised exceptions
+    with pytest.raises(RuntimeError):
+        nmt.NmtBinFlat([], [])
     with pytest.raises(ValueError):
         BT.b.bin_cell(np.arange(3), np.random.randn(3, 3, 3))
     with pytest.raises(ValueError):
@@ -25,6 +27,13 @@ def test_bins_flat_errors():
         BT.b.unbin_cell(np.arange(3), np.random.randn(3, 3, 3))
     with pytest.raises(ValueError):
         BT.b.unbin_cell(np.arange(4), np.random.randn(3, 3))
+
+
+def test_bins_flat_gaps():
+    b = nmt.NmtBinFlat([0., 30.], [10., 40.])
+    # Approach the gap from each side, including its lower edge.
+    cl = b.unbin_cell(np.array([1., 2.]), np.array([5., 10., 30., 15., 5.]))
+    np.testing.assert_array_equal(cl, [1., -999., 2., -999., 1.])
 
 
 def test_bins_flat_alloc():

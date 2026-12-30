@@ -1381,7 +1381,8 @@ class NmtCovarianceWorkspaceFlat(object):
             second power spectrum. If ``None``, it will be set to
             ``fla2``.
         bin_b (:class:`~pymaster.bins.NmtBinFlat`): Binning scheme for the
-            second power spectrum. If ``None``, ``bin_a`` will be used.
+            second power spectrum. Defaults to ``bin_a`` and must have
+            the same band edges.
         fname (:obj:`str`): Input file name. If not `None`, the values of
             all input fields will be ignored, and all mode-coupling
             coefficients will be read from file.
@@ -1435,7 +1436,8 @@ class NmtCovarianceWorkspaceFlat(object):
                 second power spectrum. If ``None``, it will be set to
                 ``fla2``.
             bin_b (:class:`~pymaster.bins.NmtBinFlat`): Binning scheme for the
-                second power spectrum. If ``None``, ``bin_a`` will be used.
+                second power spectrum. Defaults to ``bin_a`` and must have
+                the same band edges.
         """
         return cls(fla1, fla2, bin_a, flb1=flb1, flb2=flb2, bin_b=bin_b)
 
@@ -1523,7 +1525,8 @@ class NmtCovarianceWorkspaceFlat(object):
                 second power spectrum. If ``None``, it will be set to
                 ``fla2``.
             bin_b (:class:`~pymaster.bins.NmtBinFlat`): Binning scheme for the
-                second power spectrum. If ``None``, ``bin_a`` will be used.
+                second power spectrum. Defaults to ``bin_a`` and must have
+                the same band edges.
         """
         if flb1 is None:
             flb1 = fla1
@@ -1756,7 +1759,12 @@ def get_iNKA_cell(fla, flb, cl_guess=None, w=None):
     use_map_product = fla.is_compatible(flb)
 
     if use_map_product:
-        wawb = np.mean(fla.get_mask()*flb.get_mask())
+        ma, mb = fla.get_mask(), flb.get_mask()
+        if fla.minfo.is_healpix:
+            wawb = np.mean(ma*mb)
+        else:
+            # CAR pixels have unequal areas and may cover only a patch.
+            wawb = fla.minfo.si.dot_map(ma, mb)/(4*np.pi)
     else:
         lmax = fla.ainfo_mask.lmax
         walm = fla.get_mask_alms()
@@ -1785,9 +1793,8 @@ def get_iNKA_cell(fla, flb, cl_guess=None, w=None):
     else:
         # We'll need to calculate the MCM if not available
         if w is None:
-            # Just some token bins that go to the right lmax
-            b = NmtBin.from_lmax_linear(
-                fla.ainfo.lmax, nlb=int(fla.ainfo.lmax//10))
+            # Only the unbinned coupling matrix is used.
+            b = NmtBin.from_edges([0], [fla.ainfo.lmax+1])
             w = NmtWorkspace.from_fields(fla, flb, b)
         pcl_ab = w.couple_cell(cl_guess)
 

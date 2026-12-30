@@ -185,6 +185,20 @@ def test_field_masked():
                    np.mean(c22) < 1E-10))
 
 
+@pytest.mark.parametrize("lmax_mask", [6, 20])
+def test_purify_lmax_mask(lmax_mask):
+    # A monopole plus dipole mask fits in either band limit.
+    ns = 32
+    mask = 1.+0.2*hp.pix2vec(ns, np.arange(12*ns**2))[2]
+    maps = np.random.default_rng(7).normal(size=(2, len(mask)))
+
+    def purify(lm):
+        return nmt.NmtField(mask, maps, purify_b=True, lmax=12,
+                            lmax_mask=lm, n_iter_mask=8).get_alms()
+
+    np.testing.assert_allclose(purify(lmax_mask), purify(12), atol=1E-12)
+
+
 def test_field_masked_pure():
     nside = 64
     b = nmt.NmtBin.from_nside_linear(nside, 16)

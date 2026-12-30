@@ -8328,7 +8328,7 @@ I.e. the covariance depends on four other, potentially distinct, power spectra: 
 <li><code>n_iter=0</code> skips the iterations normally used to improve the accuracy of the spherical harmonic transforms (by default, the <code>n_iter_mask</code> of the fields is used). This makes them several times faster, usually with a negligible effect on the covariance.</li>
 <li><code>lmax</code> limits the multipoles of the mask products, which saves time and memory at high resolution. This is accurate if the masks are smooth, but should be tested otherwise.</li>
 </ul>
-<p>As an example, let us consider three fields with different masks: two spin-2 fields and a scalar one. We only use bandpowers with $\ell\geq60$: at lower multipoles the approximation used for the covariance breaks down for the $B$-modes of this example (which are much smaller than the $E$-modes), giving correlation coefficients larger than 1. It is always a good idea to check that the full matrix has no significantly negative eigenvalues.</p>
+<p>As an example, let us consider three fields with different masks: two spin-2 fields and a scalar one. We only use bandpowers with $\ell\geq60$: at lower multipoles the approximation used for the covariance breaks down for the $B$-modes of this example (which are much smaller than the $E$-modes), giving correlation coefficients larger than 1. It is always a good idea to check that the full matrix has no significantly negative eigenvalues. Here the $EB$ and $BE$ spectra of each spin-2 field with itself are identical, so the matrix has zero eigenvalues. Before inverting it, remove the duplicate rows and columns.</p>
 </div>
 </div>
 </div>
@@ -8439,6 +8439,7 @@ I.e. the covariance depends on four other, potentially distinct, power spectra: 
     <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Maximum difference (</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">): </span><span class="si">{</span><span class="n">diff</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 
 <span class="c1"># Correlation matrix of all power spectra</span>
+<span class="n">sigma</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">cov_fast</span><span class="p">))</span>
 <span class="n">corr</span> <span class="o">=</span> <span class="n">cov_fast</span><span class="o">/</span><span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">sigma</span><span class="p">,</span> <span class="n">sigma</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Largest correlation: </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">amax</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">corr</span><span class="p">))</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Smallest eigenvalue: </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">amin</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">corr</span><span class="p">))</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
@@ -8473,7 +8474,7 @@ Shared mask products with n_iter=0: 0.7 s
 Maximum difference (shared): 0.0e+00
 Maximum difference (n_iter=0): 5.5e-07
 Largest correlation: 1.000
-Smallest eigenvalue: -1.3e-15
+Smallest eigenvalue: -1.6e-15
 </pre>
 </div>
 </div>

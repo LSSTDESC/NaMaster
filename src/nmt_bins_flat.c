@@ -12,7 +12,7 @@ int nmt_bins_flat_search_fast(nmt_binning_scheme_flat *bin,flouble l,int il)
       if(l<bin->ell_0_list[ilback])
 	ilback--;
       else
-	return ilback;
+	return l<bin->ell_f_list[ilback] ? ilback : -1;
     }
     return -1;
   }
@@ -22,7 +22,7 @@ int nmt_bins_flat_search_fast(nmt_binning_scheme_flat *bin,flouble l,int il)
       if(l>=bin->ell_f_list[ilback])
 	ilback++;
       else
-	return ilback;
+	return l>=bin->ell_0_list[ilback] ? ilback : -1;
     }
     return -1;
   }
@@ -58,6 +58,8 @@ nmt_binning_scheme_flat *nmt_bins_flat_constant(int nlb,flouble lmax)
 
 nmt_binning_scheme_flat *nmt_bins_flat_create(int nell,flouble *l0,flouble *lf)
 {
+  if(nell<=0)
+    report_error(NMT_ERROR_VALUE,"At least one bandpower is required\n");
   nmt_binning_scheme_flat *bin=my_malloc(sizeof(nmt_binning_scheme_flat));
   bin->n_bands=nell;
   bin->ell_0_list=my_calloc(nell,sizeof(flouble));

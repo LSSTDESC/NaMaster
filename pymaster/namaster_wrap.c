@@ -3407,7 +3407,6 @@ void comp_general_coupling_matrix(int s1, int s2, int n1, int n2,
   long nl=lmax+1L;
   asserting(nl>0 && nell4>0);
   asserting(nldout==(parity==2 ? 2 : 1)*nl*nl);
-  memset(ldout,0,nldout*sizeof(double));
   nmt_compute_general_coupling_matrix_mask(lmax,nell4-1,f_ell,s1,s2,n1,n2,parity,ldout);
 }
 
@@ -3811,22 +3810,23 @@ void comp_gaussian_covariance_flat(nmt_covar_workspace_flat *cw,
   asserting(nell11==nell12);
   asserting(nell11==nell21);
   asserting(nell11==nell22);
+  asserting(ncl11==(spin_a1 ? 2 : 1)*(spin_b1 ? 2 : 1));
+  asserting(ncl12==(spin_a1 ? 2 : 1)*(spin_b2 ? 2 : 1));
+  asserting(ncl21==(spin_a2 ? 2 : 1)*(spin_b1 ? 2 : 1));
+  asserting(ncl22==(spin_a2 ? 2 : 1)*(spin_b2 ? 2 : 1));
+  asserting(ndout==(long)wa->ncls*wb->ncls*cw->bin->n_bands*cw->bin->n_bands);
+  double *c11p[4],*c12p[4],*c21p[4],*c22p[4];
   int i;
-  double **c11p=malloc(ncl11*sizeof(double *));
   for(i=0;i<ncl11;i++)
     c11p[i]=&(c11[i*nell11]);
-  double **c12p=malloc(ncl12*sizeof(double *));
   for(i=0;i<ncl12;i++)
     c12p[i]=&(c12[i*nell12]);
-  double **c21p=malloc(ncl21*sizeof(double *));
   for(i=0;i<ncl21;i++)
     c21p[i]=&(c21[i*nell21]);
-  double **c22p=malloc(ncl22*sizeof(double *));
   for(i=0;i<ncl22;i++)
     c22p[i]=&(c22[i*nell22]);
   nmt_compute_gaussian_covariance_flat(cw,spin_a1,spin_a2,spin_b1,spin_b2,wa,wb,
 				       nell3,weights,c11p,c12p,c21p,c22p,dout);
-  free(c11p); free(c12p); free(c21p); free(c22p);
 }
 
 void comp_pspec_coupled_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,

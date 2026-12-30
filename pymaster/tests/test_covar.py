@@ -225,6 +225,22 @@ def test_covar_rectangular():
     assert n2 == b2.get_n_bands()
 
 
+def test_covar_inka_car():
+    from astropy.wcs import WCS
+
+    # A 21 by 21 degree equatorial patch, with pixels centred on degrees.
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ['RA---CAR', 'DEC--CAR']
+    wcs.wcs.crpix = [11, 11]
+    wcs.wcs.cdelt = [1., 1.]
+    f = nmt.NmtField(np.ones((21, 21)), None, spin=0, wcs=wcs, lmax=8)
+    cl = np.ones((1, 9))
+    w = nmt.NmtWorkspace.from_fields(f, f, nmt.NmtBin.from_lmax_linear(8, 2))
+    fsky = (21./360)*np.sin(np.radians(10.5))
+    np.testing.assert_allclose(nmt.get_iNKA_cell(f, f, cl_guess=cl),
+                               w.couple_cell(cl)/fsky, rtol=2E-5)
+
+
 def test_covar_inka_cl():
     ls = np.arange(CT.lmax+1)
     cl = 1/(10+ls)

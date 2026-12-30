@@ -210,6 +210,15 @@ void *dftw_malloc(size_t n);
  */
 void dftw_free(void *p);
 
+static inline int check_flatsky_infos(nmt_flatsky_info *fs1,nmt_flatsky_info *fs2)
+{
+  if(fs1->nx!=fs2->nx) return 1;
+  if(fs1->ny!=fs2->ny) return 1;
+  if(fs1->lx!=fs2->lx) return 1;
+  if(fs1->ly!=fs2->ly) return 1;
+  return 0;
+}
+
 /**
  * @brief Copies a map.
  *

@@ -325,6 +325,8 @@ void nmt_compute_general_coupling_matrix_mask(int lmax,int lmax_mask,flouble *pc
   for(l2=0;l2<=lmax_mask;l2++)
     wl_mask[l2]=pcl_mask[l2]*(2*l2+1)/(4*M_PI);
 
+  // The recursion skips forbidden multipoles and identically zero parities.
+  memset(xi_out,0,npar*nls*nls*sizeof(flouble));
   if(parity==0) //The odd part will be added to the even one
     xi_extra=my_calloc(nls*nls,sizeof(flouble));
   for(l2=0;l2<=lmax;l2++) {

@@ -151,6 +151,10 @@ def get_general_coupling_matrix(pcl_mask, s1, s2, n1, n2,
     :math:`P_L=(1+(-1)^L)/2` if ``parity="even"``,
     and :math:`P_L=(1-(-1)^L)/2` if ``parity="odd"``.
 
+    As in earlier versions, rows and columns below
+    :math:`\\max(s_1,s_2,n_1,n_2)` are set to zero. For unequal spins
+    this common cutoff can exclude nonzero terms of the sum above.
+
     Args:
         pcl_mask (`array`): 1D array containing the power spectrum
           of the masks :math:`\\tilde{C}_\\ell^{uw}`.

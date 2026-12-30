@@ -12,16 +12,13 @@ static fcomplex *product_and_transform(nmt_flatsky_info *fs,flouble *m1,flouble 
   return cm12;
 }
   
-static nmt_binning_scheme_flat *nmt_bins_copy(nmt_binning_scheme_flat *b_or)
+static int same_binning(nmt_binning_scheme_flat *a,nmt_binning_scheme_flat *b)
 {
-  nmt_binning_scheme_flat *b=my_malloc(sizeof(nmt_binning_scheme_flat));
-  b->n_bands=b_or->n_bands;
-  b->ell_0_list=my_malloc(b->n_bands*sizeof(flouble));
-  memcpy(b->ell_0_list,b_or->ell_0_list,b->n_bands*sizeof(flouble));
-  b->ell_f_list=my_malloc(b->n_bands*sizeof(flouble));
-  memcpy(b->ell_f_list,b_or->ell_f_list,b->n_bands*sizeof(flouble));
-
-  return b;
+  if(a->n_bands!=b->n_bands) return 0;
+  for(int i=0;i<a->n_bands;i++)
+    if(a->ell_0_list[i]!=b->ell_0_list[i] || a->ell_f_list[i]!=b->ell_f_list[i])
+      return 0;
+  return 1;
 }
 
 nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt_field_flat *fla2,
@@ -31,17 +28,16 @@ nmt_covar_workspace_flat *nmt_covar_workspace_flat_init(nmt_field_flat *fla1,nmt
 {
   int ii;
   
-  if((fla1->fs->nx!=fla2->fs->nx) || (fla1->fs->ny!=fla2->fs->ny) ||
-     (fla1->fs->nx!=flb1->fs->nx) || (fla1->fs->ny!=flb1->fs->ny) ||     
-     (fla1->fs->nx!=flb2->fs->nx) || (fla1->fs->ny!=flb2->fs->ny))
-    report_error(NMT_ERROR_COVAR,"Can't compute covariance for fields with different resolutions\n");
   nmt_flatsky_info *fs=fla1->fs;
-  if(ba->n_bands!=bb->n_bands)
+  if(check_flatsky_infos(fs,fla2->fs) || check_flatsky_infos(fs,flb1->fs) ||
+     check_flatsky_infos(fs,flb2->fs))
+    report_error(NMT_ERROR_COVAR,"Can't compute covariance for fields on different pixels\n");
+  if(!same_binning(ba,bb))
     report_error(NMT_ERROR_COVAR,"Can't compute covariance for different binning schemes\n");
 
   nmt_covar_workspace_flat *cw=my_malloc(sizeof(nmt_covar_workspace_flat));
 
-  cw->bin=nmt_bins_copy(ba);
+  cw->bin=nmt_bins_flat_create(ba->n_bands,ba->ell_0_list,ba->ell_f_list);
   cw->xi00_1122=my_malloc(cw->bin->n_bands*sizeof(flouble *));
   cw->xi00_1221=my_malloc(cw->bin->n_bands*sizeof(flouble *));
   cw->xi02_1122=my_malloc(cw->bin->n_bands*sizeof(flouble *));
@@ -244,7 +240,7 @@ void nmt_compute_gaussian_covariance_flat(nmt_covar_workspace_flat *cw,
 					  flouble **clac,flouble **clad,
 					  flouble **clbc,flouble **clbd,flouble *covar_out)
 {
-  if((wa->bin->n_bands!=cw->bin->n_bands) || (wb->bin->n_bands!=cw->bin->n_bands))
+  if(!same_binning(wa->bin,cw->bin) || !same_binning(wb->bin,cw->bin))
     report_error(NMT_ERROR_COVAR,"Coupling coefficients were computed for a different binning scheme\n");
 
   int nmaps_a=spin_a ? 2 : 1;
