@@ -1050,3 +1050,18 @@ def test_master_bad_parameters():
         nmt.get_master_coefficients(np.ones(16), 15, 0, 0, l_toeplitz=9)
     with pytest.raises(RuntimeError):
         nmt.NmtBin(ells=np.arange(-1, 4), bpws=np.zeros(5))
+
+
+def test_master_toeplitz_limits():
+    pcl = 1/(1.+np.arange(16))**2
+
+    def xi(**kwargs):
+        return nmt.get_master_coefficients(pcl, 15, 0, 0, **kwargs)['00']
+
+    # Negative values of dl_band (including the default) are equivalent to 0
+    assert np.array_equal(xi(l_toeplitz=9, l_exact=3),
+                          xi(l_toeplitz=9, l_exact=3, dl_band=0))
+    # No approximation if l_exact covers all multipoles
+    assert np.array_equal(xi(l_toeplitz=9, l_exact=15), xi())
+    with pytest.raises(ValueError):
+        xi(l_toeplitz=16, l_exact=3)

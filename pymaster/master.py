@@ -65,8 +65,9 @@ def get_master_coefficients(pcl_mask, lmax, spin1, spin2,
     if lmax < 0 or not pcl_mask.size:
         raise ValueError("Need a non-negative lmax and a mask spectrum")
     if not pure_any and l_toeplitz > 0:
-        if not (0 <= l_exact <= l_toeplitz <= lmax and 0 <= dl_band <= lmax):
-            raise ValueError("Invalid Toeplitz parameters")
+        if l_exact < 0 or l_toeplitz > lmax:
+            raise ValueError("The Toeplitz approximation needs l_exact >= 0 "
+                             "and l_toeplitz <= lmax")
 
     # Give mask power spectra the right shape
     in1d = pcl_mask.ndim == 1

@@ -132,7 +132,7 @@ nmt_master_calculator *nmt_compute_master_coefficients_into(
   if((lmax<0) || (lmax_mask<0) || (npcl<1))
     report_error(NMT_ERROR_VALUE,"Invalid multipole range or number of masks\n");
   if((!pure_any || (!s1 && !s2)) && (l_toeplitz>0) &&
-     ((l_toeplitz>lmax) || (l_exact<0) || (l_exact>l_toeplitz) || (dl_band<0) || (dl_band>lmax)))
+     ((l_toeplitz>lmax) || (l_exact<0)))
     report_error(NMT_ERROR_VALUE,"Invalid Toeplitz parameters\n");
   nmt_master_calculator *c=my_malloc(sizeof(nmt_master_calculator));
   c->pure_any=pure_any && ((s1!=0) || (s2!=0)); //Nothing to purify for two scalars
