@@ -338,3 +338,84 @@ void nmt_compute_couplings(int lmax,int lmax_mask,int ndef,nmt_coupling_def *def
   free(halves);
   free(tasks);
 }
+
+// Number of angles done at a time by nmt_binned_wigner_d
+#define NMT_WIGNER_BLOCK 64
+
+// Contribution to nmt_binned_wigner_d from a set of nth<=NMT_WIGNER_BLOCK angles.
+// rec contains the lmax+1 values of the three coefficients of the recursion.
+static void binned_wigner_d_block(int lmax,int s1,int s2,const double *restrict rec,
+				  int nth,const double *theta,
+				  int ncl,const double *cls,
+				  int nband,const int *band,
+				  long ntheta,double *out)
+{
+  int l,it,icl,ib;
+  double x[NMT_WIGNER_BLOCK],buf1[NMT_WIGNER_BLOCK],buf2[NMT_WIGNER_BLOCK];
+  double *restrict d=buf1,*restrict d_prev=buf2; //Values for l and l-1
+  double pref=exp(0.5*(lgamma(2*s1+1.)-lgamma(s1+s2+1.)-lgamma(s1-s2+1.)));
+
+  for(it=0;it<nth;it++) {
+    x[it]=cos(theta[it]);
+    d[it]=pref*pow(cos(0.5*theta[it]),s1+s2)*pow(sin(0.5*theta[it]),s1-s2);
+    d_prev[it]=0;
+  }
+
+  for(l=s1;l<=lmax;l++) {
+    if(band[l]>=0) {
+      for(icl=0;icl<ncl;icl++) {
+	double cl=cls[icl*(lmax+1L)+l];
+	//Even multipoles in the first half and odd ones in the second one
+	double *restrict o=&(out[(2*(icl*(long)nband+band[l])+(l&1))*ntheta]);
+	if(cl!=0) {
+	  for(it=0;it<nth;it++)
+	    o[it]+=cl*d[it];
+	}
+      }
+    }
+    if(l<lmax) {
+      double a=rec[3*l],b=rec[3*l+1],c=rec[3*l+2];
+      for(it=0;it<nth;it++)
+	d_prev[it]=a*(x[it]-b)*d[it]-c*d_prev[it];
+      double *tmp=d;
+      d=d_prev;
+      d_prev=tmp;
+    }
+  }
+
+  for(ib=0;ib<ncl*nband;ib++) {
+    double *restrict o1=&(out[2*ib*ntheta]);
+    double *restrict o2=&(out[(2*ib+1)*ntheta]);
+    for(it=0;it<nth;it++) {
+      double even=o1[it],odd=o2[it];
+      o1[it]=even+odd;
+      o2[it]=even-odd;
+    }
+  }
+}
+
+void nmt_binned_wigner_d(int lmax,int s1,int s2,int ntheta,double *theta,
+			 int ncl,double *cls,int nband,int *band,double *out)
+{
+  int l,it0;
+  double *rec=my_malloc(3*(lmax+1L)*sizeof(double));
+
+  if((s1<0) || (s1<abs(s2)))
+    report_error(NMT_ERROR_VALUE,"Spins must fulfil s1>=|s2|\n");
+
+  for(l=s1;l<=lmax;l++) {
+    double c1=coeff_c(l+1,s1,s2);
+    rec[3*l]=(2*l+1)/c1;
+    rec[3*l+1]=coeff_b(l,s1,s2);
+    rec[3*l+2]=coeff_c(l,s1,s2)/c1;
+  }
+
+  memset(out,0,((size_t)ncl)*nband*2*ntheta*sizeof(double));
+#pragma omp parallel for schedule(dynamic)
+  for(it0=0;it0<ntheta;it0+=NMT_WIGNER_BLOCK) {
+    binned_wigner_d_block(lmax,s1,s2,rec,NMT_MIN(NMT_WIGNER_BLOCK,ntheta-it0),
+			  &(theta[it0]),ncl,cls,nband,band,ntheta,&(out[it0]));
+  } //end omp parallel for
+
+  free(rec);
+}

@@ -145,6 +145,33 @@ typedef struct {
 void nmt_compute_couplings(int lmax,int lmax_mask,int ndef,nmt_coupling_def *defs);
 
 /**
+ * @brief Transforms binned power spectra into functions of angle.
+ *
+ * For each power spectrum and band this returns
+ * \f[
+ *    F_b(\theta)=\sum_{\ell\in b} C_\ell\,d^\ell_{s_1,s_2}(\theta),
+ * \f]
+ * and the same with an additional factor \f$(-1)^\ell\f$, which is \f$F_b(\pi-\theta)\f$ with
+ * the opposite sign of \f$s_2\f$ (for even \f$s_1+s_2\f$).
+ * Here \f$d^\ell\f$ are Wigner functions. Their overall sign is chosen such that they are
+ * positive for small angles, if \f$s_1\geq |s_2|\f$ (which is required).
+ *
+ * @param lmax Maximum \f$\ell\f$.
+ * @param s1 Spin \f$s_1\f$.
+ * @param s2 Spin \f$s_2\f$.
+ * @param ntheta Number of angles.
+ * @param theta Angles, in radians.
+ * @param ncl Number of power spectra.
+ * @param cls Power spectra, as [icl*(lmax+1)+l].
+ * @param nband Number of bands.
+ * @param band Band index of each multipole. Negative if it isn't in any band.
+ * @param out Output, as [((icl*nband+iband)*2+i)*ntheta+itheta], where i=1 for the terms with
+ *        the additional factor.
+ */
+void nmt_binned_wigner_d(int lmax,int s1,int s2,int ntheta,double *theta,
+			 int ncl,double *cls,int nband,int *band,double *out);
+
+/**
  * @brief Moore-Penrose pseudo-inverse.
  *
  * Returns the <a href="https://en.wikipedia.org/wiki/Moore%E2%80%93Penrose_inverse">Moore-Penrose pseudo-inverse</a>.

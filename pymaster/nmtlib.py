@@ -427,6 +427,12 @@ def synfast_new_flat(nx, ny, lx, ly, nfields, seed, ncl1, ncl2, dout):
 def comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, dout):
     return _nmtlib.comp_general_coupling_matrix(s1, s2, n1, n2, parity, lmax, nell4, dout)
 
+def alm2cl(nlb1, nlb2, dout):
+    return _nmtlib.alm2cl(nlb1, nlb2, dout)
+
+def binned_wigner_d(s1, s2, nell4, ncl1, nband, nell2, ldout):
+    return _nmtlib.binned_wigner_d(s1, s2, nell4, ncl1, nband, nell2, ldout)
+
 def comp_coupling_matrix_flat(fl1, fl2, bin, lmn_x, lmx_x, lmn_y, lmx_y, is_teb):
     return _nmtlib.comp_coupling_matrix_flat(fl1, fl2, bin, lmn_x, lmx_x, lmn_y, lmx_y, is_teb)
 

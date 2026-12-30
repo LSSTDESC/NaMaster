@@ -899,11 +899,20 @@ def _combine_alms(coeffs, alms):
     return c.view(np.complex128).reshape(a.shape[1:])
 
 
+def _alm2cl(alm1, alm2, lmax):
+    """ Same as ``healpy.alm2cl``, for ``alm`` s with this ``lmax``,
+    but faster.
+    """
+    alms = [np.ascontiguousarray(alm, dtype=np.complex128).view(np.float64)
+            for alm in [alm1, alm2]]
+    return lib.alm2cl(*alms, int(lmax+1))
+
+
 def _alm2cl_all(alms1, alms2, lmax):
     """ All power spectra between two sets of alms, with shape
     ``(len(alms1), len(alms2), lmax+1)``.
     """
-    return np.array([[hp.alm2cl(a1, a2, lmax=lmax) for a2 in alms2]
+    return np.array([[_alm2cl(a1, a2, lmax) for a2 in alms2]
                      for a1 in alms1])
 
 

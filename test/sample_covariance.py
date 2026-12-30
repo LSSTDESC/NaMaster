@@ -63,8 +63,14 @@ n_ell = len(cl_00[0])
 print("Covariance")
 # First we generate a NmtCovarianceWorkspace object to precompute
 # and store the necessary coupling coefficients
-# This is the time-consuming operation.
-cw = nmt.NmtCovarianceWorkspace.from_fields(f0, f0, f0, f0)
+# This is the time-consuming operation. Most of the time is spent on
+# transforming products of masks. Since we'll need several covariances
+# for fields with the same masks, we use the same NmtMaskProducts object for
+# all of them, so this is only done once. We also skip the iterations
+# in these transforms, which is accurate enough for covariances.
+mask_products = nmt.NmtMaskProducts(n_iter=0)
+cw = nmt.NmtCovarianceWorkspace.from_fields(f0, f0, f0, f0,
+                                            mask_products=mask_products)
 
 # The next few lines show how to extract the covariance matrices
 # for different spin combinations.
@@ -75,7 +81,8 @@ covar_00_00 = cw.gaussian_covariance([cl_tt],  # TT
                                      w00, wb=w00).reshape([n_ell, 1,
                                                            n_ell, 1])
 covar_TT_TT = covar_00_00[:, 0, :, 0]
-cw = nmt.NmtCovarianceWorkspace.from_fields(f0, f2, f0, f2)
+cw = nmt.NmtCovarianceWorkspace.from_fields(f0, f2, f0, f2,
+                                            mask_products=mask_products)
 covar_02_02 = cw.gaussian_covariance([cl_tt],  # TT
                                      [cl_te, cl_tb],  # TE, TB
                                      [cl_te, cl_tb],  # ET, BT
@@ -89,7 +96,8 @@ covar_TB_TE = covar_02_02[:, 1, :, 0]
 covar_TB_TB = covar_02_02[:, 1, :, 1]
 
 
-cw = nmt.NmtCovarianceWorkspace.from_fields(f0, f0, f2, f2)
+cw = nmt.NmtCovarianceWorkspace.from_fields(f0, f0, f2, f2,
+                                            mask_products=mask_products)
 covar_00_22 = cw.gaussian_covariance([cl_te, cl_tb],  # TE, TB
                                      [cl_te, cl_tb],  # TE, TB
                                      [cl_te, cl_tb],  # TE, TB
@@ -101,7 +109,8 @@ covar_TT_EB = covar_00_22[:, 0, :, 1]
 covar_TT_BE = covar_00_22[:, 0, :, 2]
 covar_TT_BB = covar_00_22[:, 0, :, 3]
 
-cw = nmt.NmtCovarianceWorkspace.from_fields(f0, f2, f2, f2)
+cw = nmt.NmtCovarianceWorkspace.from_fields(f0, f2, f2, f2,
+                                            mask_products=mask_products)
 covar_02_22 = cw.gaussian_covariance([cl_te, cl_tb],  # TE, TB
                                      [cl_te, cl_tb],  # TE, TB
                                      [cl_ee, cl_eb,
@@ -120,7 +129,8 @@ covar_TB_BE = covar_02_22[:, 1, :, 2]
 covar_TB_BB = covar_02_22[:, 1, :, 3]
 
 
-cw = nmt.NmtCovarianceWorkspace.from_fields(f2, f2, f2, f2)
+cw = nmt.NmtCovarianceWorkspace.from_fields(f2, f2, f2, f2,
+                                            mask_products=mask_products)
 covar_22_22 = cw.gaussian_covariance([cl_ee, cl_eb,
                                       cl_eb, cl_bb],  # EE, EB, BE, BB
                                      [cl_ee, cl_eb,

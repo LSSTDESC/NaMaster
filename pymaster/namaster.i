@@ -522,6 +522,54 @@ void comp_general_coupling_matrix(int s1, int s2, int n1, int n2,
   nmt_compute_general_coupling_matrix(lmax,f_ell,s1,s2,n1,n2,parity,dout);
 }
 
+// Cross-power spectrum of two sets of a_lms (stored as pairs of doubles) with mmax=lmax
+void alm2cl(int nlb1, double *beam1, int nlb2, double *beam2,
+	    double *dout, int ndout)
+{
+  int l,lmax=ndout-1;
+  asserting(((long)nlb1)==(lmax+1L)*(lmax+2L));
+  asserting(nlb1==nlb2);
+  memset(dout,0,ndout*sizeof(double));
+
+#pragma omp parallel default(shared)
+  {
+    int ll,m;
+    double *cl=my_calloc(lmax+1,sizeof(double));
+
+#pragma omp for schedule(dynamic,8)
+    for(m=0;m<=lmax;m++) {
+      long i0=m*(2L*lmax+1-m)/2; //Position of l=0
+      double fac=m==0 ? 1 : 2;
+      for(ll=m;ll<=lmax;ll++)
+	cl[ll]+=fac*(beam1[2*(i0+ll)]*beam2[2*(i0+ll)]+
+		     beam1[2*(i0+ll)+1]*beam2[2*(i0+ll)+1]);
+    } //end omp for
+#pragma omp critical
+    {
+      for(ll=0;ll<=lmax;ll++)
+	dout[ll]+=cl[ll];
+    } //end omp critical
+    free(cl);
+  } //end omp parallel
+
+  for(l=0;l<=lmax;l++)
+    dout[l]/=2*l+1.;
+}
+
+void binned_wigner_d(int s1, int s2,
+		     int nell4, double *f_ell, // theta
+		     int ncl1, int nell1, double *cls1,
+		     int nband, int nell2, int *ells, // band indices
+		     double *ldout, long nldout)
+{
+  int l;
+  asserting(nell2==nell1);
+  asserting(nldout==((long)ncl1)*nband*2*nell4);
+  for(l=0;l<nell2;l++)
+    asserting(ells[l]<nband);
+  nmt_binned_wigner_d(nell1-1,s1,s2,nell4,f_ell,ncl1,cls1,nband,ells,ldout);
+}
+
 nmt_workspace_flat *comp_coupling_matrix_flat(nmt_field_flat *fl1,nmt_field_flat *fl2,
 					      nmt_binning_scheme_flat *bin,
 					      double lmn_x,double lmx_x,double lmn_y,double lmx_y,

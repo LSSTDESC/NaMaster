@@ -339,3 +339,120 @@ def test_covar_repeated_masks():
         for i in range(2):
             assert np.allclose(cw.xiSS[i]['00'], cw2.xiSS[i]['00'],
                                rtol=1E-10, atol=1E-17)
+
+
+def _bin_covar(covar, wa, wb):
+    # Bin and decouple the covariance of all multipoles
+    nl = wa.lmax+1
+    covar = covar.reshape([nl, wa.ncls, nl, wb.ncls])
+    bma, bmb = [np.array([w.bins.bin_cell(row) for row in np.eye(nl)])
+                for w in [wa, wb]]
+    covar = np.einsum('ij,iakb,kl->jalb', bma, covar, bmb)
+    covar = covar.reshape([wa.ncls*wa.nbands, wb.ncls*wb.nbands])
+    return (np.linalg.inv(wa.mcm_binned) @ covar @
+            np.linalg.inv(wb.mcm_binned).T)
+
+
+@pytest.mark.parametrize('spins', [(0, 0, 0, 0), (0, 2, 0, 2), (2, 0, 0, 2),
+                                   (0, 0, 2, 2), (2, 2, 2, 0), (2, 2, 2, 2)])
+@pytest.mark.parametrize('lmax,lmax_mask', [(40, 40), (31, 47), (40, 11)])
+def test_covar_from_correlation(spins, lmax, lmax_mask, monkeypatch):
+    # Binned covariances calculated without coupling matrices, for two
+    # different binnings.
+    nside = 16
+    rng = np.random.default_rng(1234)
+    th, ph = hp.pix2ang(nside, np.arange(hp.nside2npix(nside)))
+    fs = [nmt.NmtField(np.clip(1.5+0.1*i*np.sin(ph)-th, 0, 1), None, spin=s,
+                       lmax=lmax, lmax_mask=lmax_mask)
+          for i, s in enumerate(spins)]
+    # Bands with gaps and interleaved multipoles
+    ells = np.arange(2, lmax-2)
+    ba = nmt.NmtBin(bpws=(ells-2)//5, ells=ells, lmax=lmax,
+                    weights=2*ells+1., f_ell=ells*(ells+1.))
+    ells = np.concatenate([np.arange(3, 11), np.arange(14, lmax+1)])
+    bb = nmt.NmtBin(bpws=(ells//8)*2+ells % 2, ells=ells, lmax=lmax)
+    wa = nmt.NmtWorkspace.from_fields(fs[0], fs[1], ba)
+    wb = nmt.NmtWorkspace.from_fields(fs[2], fs[3], bb)
+    cls = [rng.normal(size=(fs[i].nmaps*fs[j].nmaps, lmax+1))
+           for i, j in [(0, 2), (0, 3), (1, 2), (1, 3)]]
+    cls[0][-1] = 0
+
+    cw = nmt.NmtCovarianceWorkspace.from_fields(*fs)
+    for w1, w2 in [(wa, wb), (wb, wa), (wb, wb)]:
+        if w1.ncls*w2.ncls != wa.ncls*wb.ncls or w1.ncls != wa.ncls:
+            continue
+        covar = cw.gaussian_covariance(*cls, w1, w2)
+        assert not cw._xis  # No matrices calculated
+        # Splitting into chunks makes no difference
+        monkeypatch.setattr(nmt.covariance, '_MAX_BYTES_THETA', 1)
+        covar2 = cw.gaussian_covariance(*cls, w1, w2)
+        monkeypatch.undo()
+        covar_l = cw.gaussian_covariance(*cls, w1, w2, coupled=True)
+        cw._xis = {}
+        covar_l = _bin_covar(covar_l, w1, w2)
+        tol = 1E-11*np.amax(np.abs(covar_l))
+        assert np.amax(np.abs(covar-covar_l)) < tol
+        assert np.amax(np.abs(covar2-covar)) < tol
+
+
+def test_covar_needs_matrices(tmp_path):
+    # Cases where the coupling matrices are always needed
+    args = [[CT.clee, 0*CT.clee, 0*CT.clee, CT.clbb]]*4
+    cw = nmt.NmtCovarianceWorkspace.from_fields(CT.f2, CT.f2)
+    covar = cw.gaussian_covariance(*args, CT.w22)
+    assert not cw._xis
+
+    # Read from file
+    fname = str(tmp_path / 'cw.fits')
+    cw.write_to(fname)
+    cw2 = nmt.NmtCovarianceWorkspace.from_file(fname)
+    covar2 = cw2.gaussian_covariance(*args, CT.w22)
+    assert np.amax(np.abs(covar-covar2)) < 1E-11*np.amax(covar)
+
+    # Toeplitz approximation
+    cw = nmt.NmtCovarianceWorkspace.from_fields(
+        CT.f2, CT.f2, l_toeplitz=CT.lmax//2, l_exact=CT.lmax//4, dl_band=20)
+    covar2 = cw.gaussian_covariance(*args, CT.w22)
+    assert cw._xis
+    covar_l = _bin_covar(cw.gaussian_covariance(*args, CT.w22, coupled=True),
+                         CT.w22, CT.w22)
+    assert np.amax(np.abs(covar_l-covar2)) < 1E-11*np.amax(covar)
+
+
+def test_mask_products():
+    nside = 32
+    th, ph = hp.pix2ang(nside, np.arange(hp.nside2npix(nside)))
+    m1 = np.clip(1.5-th, 0, 1)
+    m2 = np.clip(1.7+0.2*np.sin(ph)-th, 0, 1)
+    fs = [nmt.NmtField(m, None, spin=s)
+          for m, s in [(m1, 0), (m1.copy(), 2), (m2, 0)]]
+    ls = np.arange(3*nside)
+    cl = 1/(ls+10.)**2
+    b = nmt.NmtBin.from_nside_linear(nside, 8)
+    ws = {}
+    mp = nmt.NmtMaskProducts()
+    mp0 = nmt.NmtMaskProducts(n_iter=0)
+    pairs = [(0, 0), (0, 1), (0, 2), (1, 2)]
+    for p1 in pairs:
+        ws[p1] = nmt.NmtWorkspace.from_fields(fs[p1[0]], fs[p1[1]], b)
+        for p2 in pairs:
+            if p2 not in ws:
+                continue
+            ff = [fs[i] for i in p1+p2]
+            cls = [np.array([cl]*(ff[i].nmaps*ff[j].nmaps))
+                   for i, j in [(0, 2), (0, 3), (1, 2), (1, 3)]]
+            cv, cv1, cv0 = [
+                nmt.NmtCovarianceWorkspace.from_fields(
+                    *ff, mask_products=m).gaussian_covariance(
+                        *cls, ws[p1], ws[p2])
+                for m in [None, mp, mp0]]
+            assert np.amax(np.abs(cv-cv1)) < 1E-12*np.amax(np.abs(cv))
+            assert np.amax(np.abs(cv-cv0)) < 1E-3*np.amax(np.abs(cv))
+    # Only 3 different products of 2 different masks
+    assert len(mp._masks) == 2
+    assert len(mp._alms) == 3
+
+    # Masks are only the same if transformed in the same way
+    f = nmt.NmtField(m1, None, spin=0, n_iter_mask=1)
+    assert mp._get_mask_index(f) == 2
+    assert mp0._get_mask_index(f) == 0

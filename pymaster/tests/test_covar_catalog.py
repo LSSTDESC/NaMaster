@@ -165,3 +165,35 @@ def test_cat_map_mixed():
     m = hdul[0].data
     fm3 = nmt.NmtField(m[0], [m[0]], wcs=wcs, lmax=lmax, lmax_mask=lmax)
     nmt.NmtCovarianceWorkspace.from_fields(fc, fm1, fc, fm3)
+
+
+def test_direct_binning():
+    # Binned covariances with noise terms are the same with or without
+    # calculating coupling matrices
+    f = get_cat(seed=1234, get_field=True)
+    f2 = get_cat(seed=1235, get_field=True)
+    b = nmt.NmtBin.from_lmax_linear(lmax=f.ainfo_mask.lmax, nlb=10)
+    cl = np.atleast_2d(get_cl_in()[1])
+    for fs in [(f, f, f, f), (f, f2, f, f2), (f, f2, f2, f)]:
+        wa = nmt.NmtWorkspace.from_fields(fs[0], fs[1], b)
+        wb = nmt.NmtWorkspace.from_fields(fs[2], fs[3], b)
+        cw = nmt.NmtCovarianceWorkspace.from_fields(*fs)
+        assert np.any(cw.has_NN)
+        covar = cw.gaussian_covariance(cl, cl, cl, cl, wa=wa, wb=wb)
+        assert not cw._xis
+        cw._bin_terms_direct = lambda *args: None
+        covar2 = cw.gaussian_covariance(cl, cl, cl, cl, wa=wa, wb=wb)
+        assert cw._xis
+        assert np.amax(np.abs(covar-covar2)) < 1E-11*np.amax(covar2)
+
+
+def test_catalog_covar_io(tmp_path):
+    # Only one of the Wick contractions has noise terms
+    f = get_cat(seed=1234, get_field=True)
+    f2 = get_cat(seed=1235, get_field=True)
+    cw = nmt.NmtCovarianceWorkspace.from_fields(f, f2, f, f2)
+    fname = str(tmp_path / 'cw.fits')
+    cw.write_to(fname)
+    cw2 = nmt.NmtCovarianceWorkspace.from_file(fname)
+    for name in ['has_SN', 'has_NS', 'has_NN']:
+        assert np.array_equal(getattr(cw, name), getattr(cw2, name))
